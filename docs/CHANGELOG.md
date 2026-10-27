@@ -12,21 +12,25 @@ mechanics, and fixes with no user-visible symptom do not — they live in git hi
 | Change tier | Version movement | Recorded in |
 |---|---|---|
 | SIT build churn | 4th segment (`2.3.13.7`), many/day | git history only |
-| PROD patch release | 3rd segment (`2.3.13`), per release | git history + `work-log.md`; any fix a PAX or Site-Q would notice also gets a bullet **here** |
-| User/admin-facing capability | rolls up to a **minor** series (`2.3`) | **this file** |
+| PROD patch release | 3rd segment (`2.3.13`), per release | **this file** (its own heading) when it carries a user/admin-visible change; otherwise git history + `work-log.md` |
+| PROD minor release | 2nd segment (`2.3`) | **this file** |
 
-Headings are **minor-series** (`v2.3`, `v2.4`), never per-patch or per-build. Accumulate
-user/admin-facing bullets under **Unreleased** as they land — however many patch/build bumps happen
-underneath — and promote them to a dated minor heading when the series is cut as a coherent release.
-Stamp with the minor series + date; note a specific PROD patch inline only when one item's exact
-go-live matters. When patches within a series ship to PROD before the series is cut, they get one
-patch-range heading (e.g. `v2.6.1–v2.6.7`) so **Unreleased** holds only what is still SIT-only.
+Accumulate user/admin-facing bullets under **Unreleased** as they land on SIT, however many build
+bumps happen underneath. On every PROD release — patch or minor — promote whatever is in
+**Unreleased** to a dated heading for that version (`v2.6.9`, `v2.7`), so **Unreleased** only ever
+holds what is still SIT-only. A PROD release with nothing user-visible gets no heading. Never a
+heading per SIT build. (Patches shipped before this rule, 2026-10-26, sit under one patch-range
+heading, `v2.6.1–v2.6.8`.)
 
 ---
 
 ## Unreleased
 
-_On SIT, not yet in PROD (PROD is v2.6.8)._
+_On SIT, not yet in PROD (PROD is v2.6.9). Nothing user-facing yet._
+
+---
+
+## v2.6.9 — Check-in shows your latest status on reopen (PROD, 2026-10-26)
 
 - **Opening the app shows your latest check-in right away** — if you checked in and then closed the
   app, the next time you opened it TODAY or YESTERDAY could briefly show as not checked in until the

@@ -38,8 +38,9 @@
 - New initiative → docs/ROADMAP.md §Funnel
 - New journey, testing convention, or disposition → docs/atdd/project-testing-guide.md
 - `H`-standard conformance change or waiver → docs/atdd/harness-design.md §9a
-- User/admin-facing change worth announcing → docs/CHANGELOG.md §Unreleased (minor-series level;
-  NOT per-deploy/patch/build — see that file's "What belongs here")
+- User/admin-facing change worth announcing → docs/CHANGELOG.md §Unreleased; on every PROD release
+  (patch or minor) promote §Unreleased to a heading for that version. NOT per SIT build — see that
+  file's "What belongs here"
 
 ## Code Quality
 
