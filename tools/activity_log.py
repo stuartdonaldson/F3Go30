@@ -436,6 +436,26 @@ def _classify(event: dict, entry_index: dict = None, legacy_exec_ids: set = None
         return {'ts': epoch, 'ts_str': ts_str, 'group': _SESSION, 'f3Name': f3_name,
                 'label': 'TAP', 'detail': detail}
 
+    # F3Go30-0vzq: identify round-trip timing and the calendar's "Loading..." (month lists unknown)
+    # marker. Tag-specific data is under ctx (no new Axiom top-level fields).
+    if name == 'clientTelemetry' and data.get('kind') in ('identifyTiming', 'calAwaitingLists'):
+        f3_name = data.get('f3Name') or '?'
+        ctx = data.get('ctx') or {}
+        if data.get('kind') == 'identifyTiming':
+            issued, received = ctx.get('issuedTs'), ctx.get('receivedTs')
+            took = f"{received - issued}ms" if isinstance(issued, (int, float)) and isinstance(received, (int, float)) else 'no response'
+            detail = (f"identify {took} matched={ctx.get('matched')} "
+                      f"paintedFromSnapshot={ctx.get('paintedFromSnapshot')}")
+            label = 'IDENTIFY'
+        elif 'waitedMs' in ctx:
+            detail = f"calendar lists arrived after {ctx['waitedMs']}ms awaiting"
+            label = 'CAL WAIT'
+        else:
+            detail = f"calendar awaiting month lists ({ctx.get('sinceLaunchMs', '?')}ms after launch)"
+            label = 'CAL WAIT'
+        return {'ts': epoch, 'ts_str': ts_str, 'group': _SESSION, 'f3Name': f3_name,
+                'label': label, 'detail': detail}
+
     # Any server-side caught exception: either GasLogger.run()'s own catch-all (tag 'error', every
     # trigger/entry point) or a hand-rolled dispatcher catch logged via GasLogger.logError (tag
     # '<site>.error', e.g. handleCheckinPost_.error/handleSignupPost_.error/

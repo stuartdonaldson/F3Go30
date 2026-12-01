@@ -42,7 +42,7 @@ function makeHarness_(state, callApiImpl) {
   var factory = new Function(
     'localStorage', 'clearTokenFromStorage_', 'state', '$', 'callApi', 'hideApiError_', 'showApiError_',
     'renderCalendar_', 'renderSelectionPanel_', 'boardRecord_', 'boardMonthGrid_', 'patchBoardDayFacts_',
-    body + '\nreturn { saveCheckinSnapshot_, loadCheckinSnapshot_, patchCheckinRegisteredMonth_, applyMonthListsFromIdentify_, loadCalMonth_ };'
+    'function noteCalAwaitingLists_() {}\n' + body + '\nreturn { saveCheckinSnapshot_, loadCheckinSnapshot_, patchCheckinRegisteredMonth_, applyMonthListsFromIdentify_, loadCalMonth_ };'
   );
   var fns = factory(ls, function() {}, state, fe.fakeEl_,
     function() { calls.callApi++; return (callApiImpl || function() { return Promise.resolve({ registered: true, monthGrid: [] }); })(); },

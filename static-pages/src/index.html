@@ -1888,6 +1888,8 @@
   var CLIENT_TELEMETRY_QUEUE_KEY_ = 'go30ClientTelemetryQueue:v1';
   var CLIENT_TELEMETRY_QUEUE_MAX_ = 25;
   var CLIENT_TELEMETRY_TAP_MAX_ = 15; // F3Go30-2hr6 — see pruneClientTelemetryQueue_
+  // F3Go30-0vzq: low-value-next-to-an-error kinds, shed oldest-first when the queue is over its cap.
+  var CLIENT_TELEMETRY_SHEDDABLE_KINDS_ = { tap: true, identifyTiming: true, calAwaitingLists: true };
   var CLIENT_TELEMETRY_QUEUE_MAX_AGE_MS_ = 1000 * 60 * 60 * 24 * 7; // 7 days
   var CLIENT_TELEMETRY_UPLOAD_BATCH_MAX_ = 10;
   // F3Go30-ga01: per-request piggyback budget — small enough that it never meaningfully slows the
@@ -1933,9 +1935,9 @@
       pruned = pruned.filter(function(rec) { return rec.kind !== 'tap' || dropTaps-- <= 0; });
     }
     if (pruned.length > CLIENT_TELEMETRY_QUEUE_MAX_) {
-      // Over the total cap: shed the oldest taps first, then the oldest of anything else.
+      // Over the total cap: shed the oldest sheddable records (taps, F3Go30-0vzq timing) first, then the oldest of anything else.
       var over = pruned.length - CLIENT_TELEMETRY_QUEUE_MAX_;
-      pruned = pruned.filter(function(rec) { return rec.kind !== 'tap' || over-- <= 0; });
+      pruned = pruned.filter(function(rec) { return !CLIENT_TELEMETRY_SHEDDABLE_KINDS_[rec.kind] || over-- <= 0; });
       if (pruned.length > CLIENT_TELEMETRY_QUEUE_MAX_) pruned = pruned.slice(pruned.length - CLIENT_TELEMETRY_QUEUE_MAX_);
     }
     return pruned;
@@ -2047,6 +2049,43 @@
       priorMonthDayValuesLength: (payload && payload.priorMonthDayValues) ? payload.priorMonthDayValues.length : 0,
       boardRowCount: boardRowCount
     }, paintSource ? { ctx: { paintSource: paintSource } } : {}));
+  }
+
+  // F3Go30-0vzq: identify timing + calendar awaiting-lists markers. All tag-specific data is under
+  // ctx (no new Axiom top-level fields). Never throws — telemetry must not affect the identify flow.
+  var LAUNCH_TS_ = Date.now();
+  var calAwaitingSinceTs_ = null;
+  var calAwaitingReported_ = false;
+
+  /** One record per identify round trip (cold-launch token path and manual path). `res` is the
+   * response, or null when the request failed (matched:false, receivedTs:null). */
+  function captureIdentifyTiming_(issuedTs, res, paintedFromSnapshot) {
+    try {
+      captureClientTelemetry_('identifyTiming', 'identify', { ctx: {
+        issuedTs: issuedTs,
+        receivedTs: res ? Date.now() : null,
+        paintedFromSnapshot: !!paintedFromSnapshot,
+        matched: !!(res && res.matched)
+      } });
+    } catch (e) { /* telemetry must never throw */ }
+  }
+
+  /** Calendar entered the "Loading..." (month lists unknown) state: once per launch. */
+  function noteCalAwaitingLists_() {
+    try {
+      if (calAwaitingSinceTs_ !== null) return;
+      calAwaitingSinceTs_ = Date.now();
+      captureClientTelemetry_('calAwaitingLists', 'calendar', { ctx: { sinceLaunchMs: calAwaitingSinceTs_ - LAUNCH_TS_ } });
+    } catch (e) { /* telemetry must never throw */ }
+  }
+
+  /** Lists arrived; if the calendar had been awaiting them, record how long (once). */
+  function noteMonthListsKnown_() {
+    try {
+      if (calAwaitingSinceTs_ === null || calAwaitingReported_) return;
+      calAwaitingReported_ = true;
+      captureClientTelemetry_('calAwaitingLists', 'calendar', { ctx: { waitedMs: Date.now() - calAwaitingSinceTs_ } });
+    } catch (e) { /* telemetry must never throw */ }
   }
 
   /** F3Go30-ga01: picks the records the next request carries — kind=error first, then the rest,
@@ -3090,6 +3129,7 @@
     // fresh identify — not on a preserveView reconciliation, which must not yank a PAX back to
     // their anchored month if they had already paged elsewhere.
     applyMonthListsFromIdentify_(res);
+    if (state.registeredMonthsKnown) noteMonthListsKnown_(); // F3Go30-0vzq
     if (!opts.preserveView || !state.calMonthKey) {
       state.calMonthKey = identifyMonthKey;
     }
@@ -3185,9 +3225,14 @@
     state.f3Name = f3Name;
     state.email = email;
     setButtonLoading_($('identifyBtn'), true, 'Checking…');
+    var typedIdentifyIssuedTs_ = Date.now(); // F3Go30-0vzq
     callApi('identify', { f3Name: f3Name, email: email, guid: STATIC_IDENTIFY_GUID_ })
-      .then(applyTypedIdentifyResult_)
+      .then(function(result) {
+        captureIdentifyTiming_(typedIdentifyIssuedTs_, result, false);
+        applyTypedIdentifyResult_(result);
+      })
       .catch(function(err) {
+        captureIdentifyTiming_(typedIdentifyIssuedTs_, null, false);
         setButtonLoading_($('identifyBtn'), false);
         showApiError_('identify', err);
       });
@@ -3228,8 +3273,10 @@
       $('step-tokenLoading').classList.remove('hidden');
     }
     var tokenIdentifyIssuedGen_ = ++requestGen_; // F3Go30-os03 D5 — this read's position in the sequence
+    var tokenIdentifyIssuedTs_ = Date.now(); // F3Go30-0vzq
     callApi('identify', { token: SAVED_IDENTITY_TOKEN })
       .then(function(res) {
+        captureIdentifyTiming_(tokenIdentifyIssuedTs_, res, paintedFromSnapshot_);
         if (res.config) applyServerConfig_(res.config);
         applySignupReminderState_(res.signupReminder);
         if (res.matched) {
@@ -3262,6 +3309,7 @@
         }
       })
       .catch(function() {
+        captureIdentifyTiming_(tokenIdentifyIssuedTs_, null, paintedFromSnapshot_);
         // A transient network failure: if we already painted known-good (if possibly stale) data
         // from the snapshot, keep showing it rather than yanking the PAX back to a blank form.
         if (!paintedFromSnapshot_) $('step-identify').classList.remove('hidden');
@@ -3833,6 +3881,7 @@
   }
 
   function renderCalAwaitingLists_() {
+    noteCalAwaitingLists_(); // F3Go30-0vzq
     state.monthGrid = [];
     state.selectedDateIso = null;
     $('calEditableArea').classList.add('hidden');

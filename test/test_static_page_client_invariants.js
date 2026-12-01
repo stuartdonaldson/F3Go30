@@ -903,7 +903,7 @@ function makeTapHarness_() {
 
 (function testTapsCannotEvictErrorsFromTheTelemetryQueue() {
   var src = readStaticPage_();
-  var consts = 'var CLIENT_TELEMETRY_QUEUE_MAX_ = 25, CLIENT_TELEMETRY_QUEUE_MAX_AGE_MS_ = 604800000, CLIENT_TELEMETRY_TAP_MAX_ = 15;';
+  var consts = 'var CLIENT_TELEMETRY_QUEUE_MAX_ = 25, CLIENT_TELEMETRY_QUEUE_MAX_AGE_MS_ = 604800000, CLIENT_TELEMETRY_TAP_MAX_ = 15, CLIENT_TELEMETRY_SHEDDABLE_KINDS_ = { tap: true, identifyTiming: true, calAwaitingLists: true };';
   var prune = new Function(consts + '\n' + extractFunction_(src, 'pruneClientTelemetryQueue_') + '\nreturn pruneClientTelemetryQueue_;')();
   var now = Date.now(), list = [];
   for (var i = 0; i < 8; i++) list.push({ id: 'e' + i, kind: 'error', ts: new Date(now - 100000 + i).toISOString() });

@@ -645,6 +645,13 @@ superseded in the client's coalescing queue, or the app died first). Allow a day
 `tools/activity_log.py` shows both record types as `TAP` lines inside the PAX's session. Taps are
 capped at 15 in the client queue (errors are never evicted by them) and add no Axiom field names.
 
+Identify timing and calendar waits (F3Go30-0vzq): `kind=identifyTiming` (`ctx.issuedTs`, `receivedTs`,
+`paintedFromSnapshot`, `matched`; `receivedTs` null = no response) is one record per identify round
+trip, token and manual paths. `kind=calAwaitingLists` records once per launch when the calendar
+shows "Loading..." (`ctx.sinceLaunchMs`) and again when the lists arrive (`ctx.waitedMs`). Both are
+shed before errors when the client queue is full, and render in `tools/activity_log.py` as
+`IDENTIFY` / `CAL WAIT` lines. Query: `--local --sql "select ... from events where name='clientTelemetry' and kind='identifyTiming'"`.
+
 ### Periodic health report (F3Go30-lsoj)
 
 `tools/activity_log.py --health` aggregates one environment's Axiom events into a comparison
