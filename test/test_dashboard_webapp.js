@@ -67,6 +67,7 @@ const {
   resolveActiveAnnouncement_dw_,
   checkNextMonthRegistration_,
   resolveSignupReminder_dw_,
+  annotateNextMonthSignedUp_dw_,
   resolveNextMonthRegistrationStatus_dw_,
   resetNextMonthRegistrationStatusMemo_,
   buildMonthGridEntries_,
@@ -838,9 +839,68 @@ function makeFakeResponsesSheetWithF3Names_(names) {
     openById: function() { return { getSheetByName: function(name) { return name === 'Responses' ? makeFakeEmptyResponsesSheet_() : null; } }; },
   };
   var result = resolveSignupReminder_dw_({ next: { sheetId: 'sheet-next', label: 'August 2026', startDate: soon } }, 'Anchor');
-  assert.deepEqual(result, { monthLabel: 'August 2026' });
+  assert.deepEqual(result, { monthLabel: 'August 2026', signUpDefault: false },
+    'F3Go30-qy0m: 4 days out is popup-only AND still "Remind me later" by default');
   assert.equal(checkNextMonthRegistration_({ next: { sheetId: 'sheet-next', label: 'August 2026', startDate: soon } }, 'Anchor'), null,
     'the inline nudge keeps its narrower 3-day window — 4 days out is popup-only');
+  delete global.SpreadsheetApp;
+})();
+
+// ── annotateNextMonthSignedUp_dw_ (F3Go30-iy5p: signed-up-for-next-month icon) ───────────────
+(function testAnnotateNextMonthSignedUpFlagsRosterRows() {
+  fakeScriptCache_ = makeFakeScriptCache_();
+  global.CacheService = { getScriptCache: function() { return fakeScriptCache_; } };
+  var opens = 0;
+  global.SpreadsheetApp = {
+    openById: function(id) { opens++; assert.equal(id, 'sheet-next'); return { getSheetByName: function(name) { return name === 'Responses' ? makeFakeResponsesSheetWithF3Names_(['anchor', ' Slaw ', '']) : null; } }; },
+  };
+  var rows = [{ name: 'Anchor' }, { name: 'Slaw' }, { name: 'Brisket' }];
+  var months = { current: { sheetId: 'sheet-cur' }, next: { sheetId: 'sheet-next', label: 'August 2026' } };
+  annotateNextMonthSignedUp_dw_(rows, months, 'sheet-cur');
+  assert.deepEqual(rows.map(function(r) { return r.nextMonthSignedUp; }), [true, true, false]);
+  assert.equal(opens, 1, 'one Responses read for the whole roster, not one per PAX');
+
+  // F3Go30-iy5p: cached — a second dashboard load opens no spreadsheet at all...
+  var again = [{ name: 'Anchor' }, { name: 'Brisket' }];
+  annotateNextMonthSignedUp_dw_(again, months, 'sheet-cur');
+  assert.deepEqual(again.map(function(r) { return r.nextMonthSignedUp; }), [true, false]);
+  assert.equal(opens, 1, 'a warm Responses cache means zero spreadsheet opens');
+  // ...until a signup write invalidates the shared Responses cache (write-through), then it re-reads.
+  invalidateFullRosterCache_('sheet-next');
+  annotateNextMonthSignedUp_dw_(again, months, 'sheet-cur');
+  assert.equal(opens, 2, 'a signup write must invalidate the cached list so the new signup shows');
+  fakeScriptCache_ = makeFakeScriptCache_();
+  global.CacheService = { getScriptCache: function() { return fakeScriptCache_; } };
+  opens = 1;
+
+  // Not the real current month (date-nav into the past) or no next-month tracker: no flag at all.
+  var other = [{ name: 'Anchor' }];
+  annotateNextMonthSignedUp_dw_(other, months, 'sheet-older');
+  annotateNextMonthSignedUp_dw_(other, { current: months.current, next: null }, 'sheet-cur');
+  annotateNextMonthSignedUp_dw_(other, null, 'sheet-cur');
+  assert.ok(!('nextMonthSignedUp' in other[0]), 'no flag unless viewing the current month with a next-month tracker');
+  assert.equal(opens, 1);
+
+  // A read failure must never break the dashboard: rows are left unflagged.
+  global.SpreadsheetApp = { openById: function() { throw new Error('boom'); } };
+  var failed = [{ name: 'Anchor' }];
+  annotateNextMonthSignedUp_dw_(failed, months, 'sheet-cur');
+  assert.ok(!('nextMonthSignedUp' in failed[0]));
+  delete global.SpreadsheetApp;
+})();
+
+(function testResolveSignupReminderMakesSignUpTheDefaultInTheFinalTwoDays() {
+  // F3Go30-qy0m: inside SIGNUP_REMINDER_SIGNUP_DEFAULT_DAYS_ (2) of month-end the popup's default
+  // action flips from "Remind me later" to "Sign Up" — the window itself stays 5 days.
+  global.SpreadsheetApp = {
+    openById: function() { return { getSheetByName: function(name) { return name === 'Responses' ? makeFakeEmptyResponsesSheet_() : null; } }; },
+  };
+  [[1.5, true], [2, true], [2.5, false], [4, false]].forEach(function(c) {
+    resetNextMonthRegistrationStatusMemo_();
+    var start = new Date(Date.now() + c[0] * 24 * 60 * 60 * 1000 - 1000);
+    var result = resolveSignupReminder_dw_({ next: { sheetId: 'sheet-next', label: 'August 2026', startDate: start } }, 'Anchor');
+    assert.equal(result.signUpDefault, c[1], c[0] + ' days out -> signUpDefault ' + c[1]);
+  });
   delete global.SpreadsheetApp;
 })();
 
@@ -884,7 +944,7 @@ function makeFakeResponsesSheetWithF3Names_(names) {
 
   assert.equal(openByIdCalls, 1, 'the second call for the same (sheetId, f3Name) must be a memo hit, not a second SpreadsheetApp.openById');
   assert.deepEqual(fromNudge, { registered: false, monthLabel: 'September 2026' });
-  assert.deepEqual(fromReminder, { monthLabel: 'September 2026' });
+  assert.deepEqual(fromReminder, { monthLabel: 'September 2026', signUpDefault: true });
 
   // A different f3Name (same sheetId) must NOT be served from the other name's memo entry.
   var thirdCall = resolveNextMonthRegistrationStatus_dw_(months, 'Someone Else');

@@ -62,6 +62,16 @@ function loadMemberViewForIndex_(filePath, label) {
     assert.equal(view.maxStreak30, 1, target.label + ': earlier-day maxStreak30 must be recomputed locally from the sliced values');
   })();
 
+  // F3Go30-iy5p: the server's nextMonthSignedUp flag must survive into the tile view, or the
+  // signed-up icon never renders (found live on SIT: server sent the flag, tiles dropped it).
+  (function testViewCarriesNextMonthSignedUp() {
+    var base = { name: 'Pogo', dayValues: [1, 1], streak: 2, maxStreak30: 2 };
+    assert.equal(memberViewForIndex_(Object.assign({ nextMonthSignedUp: true }, base), 1, 31).nextMonthSignedUp, true,
+      target.label + ': a signed-up member\'s view must keep nextMonthSignedUp');
+    assert.ok(!memberViewForIndex_(base, 1, 31).nextMonthSignedUp,
+      target.label + ': an unflagged member stays falsy');
+  })();
+
   console.log(target.label + ': memberViewForIndex_ streak-display assertions passed');
 });
 

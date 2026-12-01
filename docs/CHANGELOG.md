@@ -26,7 +26,24 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
-_On SIT, not yet in PROD (PROD is v2.6.9). Nothing user-facing yet._
+_Nothing pending — everything below shipped in v2.6.10 (PROD)._
+
+---
+
+## v2.6.10 — Sign-up reminder defaults, signed-up icon, false "not signed up" fix (PROD, 2026-12-01)
+
+- **Fixed: "You're not signed up" shown to people who were** — opening the app and tapping "Show
+  month calendar" before the sync finished could claim you weren't signed up for the month (and
+  show the month as `2026-12`), inviting a second sign-up. The calendar now says "Loading…" until
+  the app knows your months (F3Go30-bsfh).
+- **Sign-up reminder defaults to "Sign Up" at month-end** — the next-month reminder popup still
+  appears in the last 5 days, but "Remind me later" is the highlighted default until the final 2
+  days; from then on "Sign Up" is the highlighted, focused default. It no longer pops up the moment
+  you land on the check-in page — it appears after you check in or open the dashboard
+  (F3Go30-qy0m).
+- **Dashboard shows who has signed up for next month** — a small user-check icon beside each PAX's
+  name on the team tiles and the scorecard ladder once next month's tracker exists
+  (F3Go30-iy5p).
 
 ---
 

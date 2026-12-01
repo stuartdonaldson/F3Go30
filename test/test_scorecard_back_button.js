@@ -50,8 +50,8 @@ function loadHarness_(state) {
     extractFunction_(src, 'showStep') + '\n' +
     extractHeaderBackBtnHandler_(src);
   var { fakeEl_, elements } = makeFakeEl_();
-  var factory = new Function('state', '$', body + '\nreturn { showStep: showStep };');
-  var fns = factory(state, fakeEl_);
+  var factory = new Function('state', '$', 'armSignupReminder_', body + '\nreturn { showStep: showStep };');
+  var fns = factory(state, fakeEl_, function() {});
   return { fns: fns, elements: elements };
 }
 

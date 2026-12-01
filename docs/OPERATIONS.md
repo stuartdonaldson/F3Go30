@@ -618,6 +618,33 @@ the loss is query-able: `python tools/query_axiom.py --name gasLogger.ingestReje
   `datasets: read` + `update` (map fields); freeing legacy fields (trim/vacuum) is done in the Axiom
   console or with a token that can also do that.
 
+### Dropped check-in detection (F3Go30-2hr6)
+
+The static client records every button press (`clientTelemetry`, `kind=tap`, `action` = the button
+id) and, before each check-in POST, a `kind=tap action=checkinWrite` intent carrying the request's
+`clientRequestId`, `day` and `value`. Records are written to the device's localStorage queue
+before the request or the button handler runs, and upload with the next request, the hide-time
+beacon, or the next launch — so they survive the app closing mid-write. `f3Name` is masked
+(`C...n`) in these rows; the `clientRequestId` join below does not depend on it.
+
+A check-in intent whose `clientRequestId` has no server `doPost` row never arrived (lost in transit,
+superseded in the client's coalescing queue, or the app died first). Allow a day for late uploads:
+
+```bash
+/mnt/c/dev/venvs/uv1/bin/python tools/query_axiom.py --sync --env prod
+/mnt/c/dev/venvs/uv1/bin/python tools/query_axiom.py --local --env prod --sql "
+  select t._time, t.f3Name, json_extract_string(t.data,'\$.day') day, json_extract_string(t.data,'\$.value') value,
+         json_extract_string(t.data,'\$.clientRequestId') rid
+  from events t
+  where t.name='clientTelemetry' and t.kind='tap' and t.action='checkinWrite'
+    and not exists (select 1 from events s where s.name='doPost'
+        and json_extract_string(s.data,'\$.clientRequestId') = json_extract_string(t.data,'\$.clientRequestId'))
+  order by 1 desc"
+```
+
+`tools/activity_log.py` shows both record types as `TAP` lines inside the PAX's session. Taps are
+capped at 15 in the client queue (errors are never evicted by them) and add no Axiom field names.
+
 ### Periodic health report (F3Go30-lsoj)
 
 `tools/activity_log.py --health` aggregates one environment's Axiom events into a comparison

@@ -419,6 +419,23 @@ def _classify(event: dict, entry_index: dict = None, legacy_exec_ids: set = None
         return {'ts': epoch, 'ts_str': ts_str, 'group': _SESSION, 'f3Name': f3_name,
                 'label': 'SCORECARD', 'detail': detail}
 
+    # A button press captured on the PAX's device (F3Go30-2hr6, kind 'tap'): action is the button
+    # id (calendar-selection ids carry @<date>), or 'checkinWrite' for the intent recorded just
+    # before a check-in POST, which carries the same clientRequestId as that request's doPost row.
+    # `ts` is the moment of the press, not the (possibly much later) upload, so these interleave
+    # accurately with the server events of the same sitting — and a press with no server event
+    # after it is exactly the dropped-write signature this record exists to expose.
+    if name == 'clientTelemetry' and data.get('kind') == 'tap':
+        f3_name = data.get('f3Name') or '?'
+        action = data.get('action') or '?'
+        if action == 'checkinWrite':
+            detail = (f"check-in write intent: day={data.get('day', '?')} value={data.get('value', '?')} "
+                      f"req={str(data.get('clientRequestId') or '?')[:8]}")
+        else:
+            detail = f"tapped {action}"
+        return {'ts': epoch, 'ts_str': ts_str, 'group': _SESSION, 'f3Name': f3_name,
+                'label': 'TAP', 'detail': detail}
+
     # Any server-side caught exception: either GasLogger.run()'s own catch-all (tag 'error', every
     # trigger/entry point) or a hand-rolled dispatcher catch logged via GasLogger.logError (tag
     # '<site>.error', e.g. handleCheckinPost_.error/handleSignupPost_.error/

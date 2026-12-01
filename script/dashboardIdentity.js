@@ -1129,6 +1129,12 @@ var NEXT_MONTH_SIGNUP_NUDGE_WINDOW_DAYS_ = 3;
 // likely to act on — but "within a few days of the month starting", not "all month".
 var SIGNUP_REMINDER_POPUP_WINDOW_DAYS_ = 5;
 
+// F3Go30-qy0m: inside the popup's window, "Remind me later" is the default action until the
+// month is nearly over; from this many days out, "Sign Up" becomes the default (highlighted and
+// focused) instead. Resolved server-side with the same nextMonthStartsWithinDays_dw_ clock as the
+// window itself, so the client never recomputes a date.
+var SIGNUP_REMINDER_SIGNUP_DEFAULT_DAYS_ = 2;
+
 /**
  * Whether next month's tracker starts within windowDays of now — the one place the "is it close
  * enough to nag about next month" question is answered, shared by checkNextMonthRegistration_'s
@@ -1219,14 +1225,60 @@ function checkNextMonthRegistration_(months, f3Name) {
  * so the Responses lookup itself stays in one place. Safe to call unconditionally on every matched
  * identify: resolvePaxRowIndex_dw_ (PaxCache) means the underlying Responses row-column read only
  * happens once per cache cycle, not on every request.
- * @returns {{monthLabel: string}|null} null when there's nothing to remind about (no next-month
+ * @returns {{monthLabel: string, signUpDefault: boolean}|null} null when there's nothing to remind about (no next-month
  *   tracker yet, next month is still more than the window away, or the PAX is already registered).
  */
 function resolveSignupReminder_dw_(months, f3Name) {
   if (!nextMonthStartsWithinDays_dw_(months, SIGNUP_REMINDER_POPUP_WINDOW_DAYS_)) return null;
   var status = resolveNextMonthRegistrationStatus_dw_(months, f3Name);
   if (!status || status.registered) return null;
-  return { monthLabel: status.monthLabel };
+  return {
+    monthLabel: status.monthLabel,
+    signUpDefault: nextMonthStartsWithinDays_dw_(months, SIGNUP_REMINDER_SIGNUP_DEFAULT_DAYS_),
+  };
+}
+
+/**
+ * F3Go30-iy5p: marks each dashboard roster row with nextMonthSignedUp (true/false) — whether that
+ * PAX has a live Responses row in next month's tracker — so the client can show a "signed up"
+ * icon beside the name. One cached Responses read for the whole roster (resolveNextMonth
+ * RegistrationStatus_dw_'s per-PAX cached path would re-read the sheet for every not-yet-signed-up
+ * PAX, since a miss is never cached). Only when the viewed month is the real current month and a
+ * next-month tracker exists; otherwise rows are left untouched. Never throws: a failed read just
+ * leaves the rows unflagged, so the icon is lost, not the dashboard.
+ */
+function annotateNextMonthSignedUp_dw_(paxRows, months, viewedSheetId) {
+  if (!months || !months.next || !months.current || months.current.sheetId !== viewedSheetId) return;
+  var signedUp = {};
+  try {
+    // Reuses the whole-sheet Responses value cache + layout cache (write-through invalidated by
+    // every signup write, patched by the onEdit trigger) — a warm cache means no spreadsheet open
+    // and no sheet read at all on a dashboard load. A miss reads once and fills both caches, which
+    // resolveCheckinIdentityFull_ / the signup flow then share.
+    var nextSheetId = months.next.sheetId;
+    var layout = getCachedResponsesLayoutOnly_(nextSheetId);
+    var dataRows = getCachedSheetValuesOnly_(responsesValuesCacheKey_(nextSheetId));
+    if (!layout || !dataRows) {
+      var responsesSheet = SpreadsheetApp.openById(nextSheetId).getSheetByName('Responses');
+      if (!responsesSheet) return;
+      layout = getResponsesLayout_(responsesSheet, nextSheetId);
+      if (!dataRows) {
+        dataRows = responsesSheet.getLastRow() > 1
+          ? responsesSheet.getRange(2, 1, responsesSheet.getLastRow() - 1, responsesSheet.getLastColumn()).getValues()
+          : [];
+        setCachedSheetValues_(responsesValuesCacheKey_(nextSheetId), dataRows);
+      }
+    }
+    dataRows.forEach(function(row) {
+      if (responsesRowIsDeleted_(row, layout.columns)) return;
+      var key = paxCacheNormalizeName_dw_(row[layout.columns.F3_NAME]);
+      if (key) signedUp[key] = true;
+    });
+  } catch (e) {
+    GasLogger.log('checkinWebapp.nextMonthSignedUp.error', { error: String(e && e.message || e) });
+    return;
+  }
+  paxRows.forEach(function(r) { r.nextMonthSignedUp = !!signedUp[paxCacheNormalizeName_dw_(r.name)]; });
 }
 
 /**
@@ -1453,6 +1505,7 @@ if (typeof module !== 'undefined' && module.exports) {
     resetNextMonthRegistrationStatusMemo_: resetNextMonthRegistrationStatusMemo_,
     checkNextMonthRegistration_: checkNextMonthRegistration_,
     resolveSignupReminder_dw_: resolveSignupReminder_dw_,
+    annotateNextMonthSignedUp_dw_: annotateNextMonthSignedUp_dw_,
     resolveCheckinDayTarget_: resolveCheckinDayTarget_,
     resolveCheckinToken_dw_: resolveCheckinToken_dw_,
     resolveActiveAnnouncement_dw_: resolveActiveAnnouncement_dw_,

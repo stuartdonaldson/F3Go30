@@ -52,7 +52,7 @@ function makeHarness_(opts) {
     'WEBAPP_URL', 'CMD_', 'NS_', 'CONTEXT_DATE_', 'STATIC_BUILD_VERSION_',
     'fetch', 'setTimeout', 'clearTimeout', 'Date', 'AbortController', '$', 'window', 'localStorage', 'navigator',
     'state', 'SITE_Q_NAME', 'SITE_Q_EMAIL', 'applyOwnDayWrite_', 'revertOwnDayWrite_', 'boardMonthGrid_',
-    'loadDashboard_', 'loadCalMonth_', 'loadBonusList_', 'isoDate_', 'patchCheckinSnapshot_', 'SAVED_IDENTITY_TOKEN',
+    'loadDashboard_', 'loadCalMonth_', 'loadBonusList_', 'isoDate_', 'patchCheckinSnapshot_', 'SAVED_IDENTITY_TOKEN', 'armSignupReminder_',
     body +
     '\nreturn { confirmWrite_: confirmWrite_, submitCheckinWrite_: submitCheckinWrite_, checkinProbe_: checkinProbe_,' +
     '\n  hideApiError_: hideApiError_, setWriteConfirmNotice_: setWriteConfirmNotice_ };'
@@ -71,7 +71,8 @@ function makeHarness_(opts) {
     function(dateIso) { calls.revert.push(dateIso); },
     function() { calls.boardMonthGrid++; return []; },
     function() {}, function() {}, function() {}, String,
-    function(token, dateIso, status) { calls.snapshotPatch.push([token, dateIso, status]); }, 'tok-lj'
+    function(token, dateIso, status) { calls.snapshotPatch.push([token, dateIso, status]); }, 'tok-lj',
+    function() { calls.armReminder = (calls.armReminder || 0) + 1; }
   );
 
   return Object.assign(fns, {
@@ -80,6 +81,11 @@ function makeHarness_(opts) {
     errorRecords: function() {
       return JSON.parse(fakeLocalStorage.getItem('go30ClientTelemetryQueue:v1') || '[]')
         .filter(function(r) { return r.kind === 'error'; });
+    },
+    /** Every kind:'tap' telemetry record captured (F3Go30-2hr6). */
+    tapRecords: function() {
+      return JSON.parse(fakeLocalStorage.getItem('go30ClientTelemetryQueue:v1') || '[]')
+        .filter(function(r) { return r.kind === 'tap'; });
     },
     fetchCallsFor: function(action) { return fetchCalls.filter(function(c) { return c.body.action === action; }); },
   });
@@ -336,7 +342,12 @@ async function testServerAnsweredErrorIsUnchanged_() {
   var h = makeHarness_({ fetchImpl: function() { return json_({ ok: false, error: 'Unknown PAX' }); } });
   var s = submit_(h, '2026-09-14', 1);
   await settle_(h);
-  assert.equal(h.fetchCalls.length, 1, 'a server that answered is not confirmed by read-back');
+  // Not fetchCalls.length: since F3Go30-2hr6 the write intent rides this request as piggybacked
+  // telemetry, and this stub's reply carries no telemetryAck (an "old server"), which makes the
+  // client follow up with a standalone clientTelemetry upload. Only the checkin POST and the
+  // (absent) read-back probe are what this assertion is about.
+  assert.equal(h.fetchCallsFor('checkin').length, 1, 'a server that answered is not confirmed by read-back');
+  assert.equal(h.fetchCallsFor('monthGrid').length, 0, 'a server that answered is not confirmed by read-back');
   assert.equal(h.el('apiErrorBanner').hidden, false);
   assert.equal(h.el('apiErrorHeadline').textContent, 'Something went wrong.');
   assert.deepEqual(h.calls.revert, ['2026-09-14']);
@@ -362,9 +373,38 @@ function testSuccessfulWriteIsUnchanged_() {
   var s = submit_(h, '2026-09-14', 0);
   return flush_().then(flush_).then(function() {
     assert.deepEqual(s.landed, ['missed']);
-    assert.equal(h.fetchCalls.length, 1);
+    assert.equal(h.fetchCallsFor('checkin').length, 1); // the 2hr6 intent piggybacks; an ack-less stub adds a telemetry upload
     assert.equal(h.el('apiErrorBanner').hidden, true);
     assert.equal(h.errorRecords().length, 0);
+  });
+}
+
+// F3Go30-2hr6: the write INTENT is persisted before the request is sent, and carries the same
+// clientRequestId the request does — so a tap with no matching server row is a dropped write.
+function testCheckinWriteIntentIsRecordedBeforeSendAndJoinsTheRequest_() {
+  var tapsAtFetch = null;
+  var h;
+  h = makeHarness_({ fetchImpl: function() { tapsAtFetch = h.tapRecords(); return json_({ ok: true }); } });
+  submit_(h, '2026-09-14', 1);
+  return flush_().then(flush_).then(function() {
+    assert.equal(h.fetchCallsFor('checkin').length, 1);
+    assert.ok(tapsAtFetch && tapsAtFetch.length === 1, 'the intent must already be queued when the request goes out');
+    var tap = tapsAtFetch[0];
+    assert.equal(tap.action, 'checkinWrite');
+    assert.equal(tap.day, 'today');
+    assert.equal(tap.value, 1);
+    assert.ok(tap.clientRequestId, 'intent carries a clientRequestId');
+    assert.equal(h.fetchCallsFor('checkin')[0].body.clientRequestId, tap.clientRequestId, 'same id on the wire as on the intent');
+  });
+}
+
+function testCheckinWriteIntentSurvivesAFailedSend_() {
+  var h = makeHarness_({ fetchImpl: function() { return Promise.reject(transportError_()); } });
+  submit_(h, '2026-09-14', 0);
+  return settle_(h).then(function() {
+    var taps = h.tapRecords();
+    assert.equal(taps.length, 1, 'the intent is recorded exactly once, whatever happens to the request');
+    assert.equal(taps[0].value, 0);
   });
 }
 
@@ -377,6 +417,7 @@ function testSuccessfulWriteIsUnchanged_() {
     testTransportFailedAndNotLandedShowsTheSameBannerAndReverts_, testConfirmationExhaustedIsConservative_,
     testSupersededWriteAbandonsItsConfirmationSilently_, testSupersededBeforeConfirmationStartsNeverProbes_,
     testServerAnsweredErrorIsUnchanged_, testNoticeAndBannerAreIndependent_, testSuccessfulWriteIsUnchanged_,
+    testCheckinWriteIntentIsRecordedBeforeSendAndJoinsTheRequest_, testCheckinWriteIntentSurvivesAFailedSend_,
   ];
   for (var i = 0; i < tests.length; i++) {
     try { await tests[i](); } catch (e) { console.error('FAIL ' + tests[i].name); throw e; }

@@ -127,6 +127,7 @@ function makeBoardWriteAndCalNavHarness_(state, callApiImpl) {
   var state = {
     board: {},
     registeredMonthKeys: ['2026-07', '2026-08'],
+    registeredMonthsKnown: true,
     todayIso: '2026-08-15',
     selectedDateIso: null,
     calMonthKey: '2026-07', // parked on a DIFFERENT (previous) month, as if the PAX paged back then closed the calendar

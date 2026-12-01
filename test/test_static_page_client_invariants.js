@@ -237,6 +237,7 @@ function baseNavState_() {
       { monthKey: '2026-08', label: 'August 2026' },
     ],
     registeredMonthKeys: ['2026-06', '2026-07'],
+    registeredMonthsKnown: true,
     board: {},
     monthGrid: [],
     selectedDateIso: null,
@@ -378,6 +379,7 @@ function makeBannerHarness_(fromGas, opts) {
         },
         addEventListener: function(evt, fn) { listeners[evt] = fn; },
         click: function() { if (listeners.click) listeners.click(); },
+        focus: function() { elements.__focused = id; },
         textContent: '',
       };
     }
@@ -399,13 +401,17 @@ function makeBannerHarness_(fromGas, opts) {
   };
 
   var factory = new Function('FROM_GAS_', 'STATIC_BUILD_VERSION_', '$', 'localStorage', 'sessionStorage', 'history', 'location', 'URL',
-    extractBannerBlock_() + '\nreturn { applyVersionState_: applyVersionState_, applyAnnouncementState_: applyAnnouncementState_, applySignupReminderState_: applySignupReminderState_ };'
+    extractBannerBlock_() + '\nreturn { applyVersionState_: applyVersionState_, applyAnnouncementState_: applyAnnouncementState_, applySignupReminderState_: applySignupReminderState_, armSignupReminder_: armSignupReminder_ };'
   );
   var fns = factory(
     fromGas,
     Object.prototype.hasOwnProperty.call(opts, 'buildVersion') ? opts.buildVersion : null,
     fakeEl_, fakeLocalStorage, fakeSessionStorage, fakeHistory, fakeLocation, URL
   );
+  // F3Go30-qy0m: the popup only shows once the PAX has checked in / opened the dashboard. Every
+  // harness starts armed (that's what the pre-existing popup tests exercise) unless a test passes
+  // armed:false to prove the not-yet-armed behavior.
+  if (opts.armed !== false) fns.armSignupReminder_();
   return {
     fns: fns,
     elements: elements,
@@ -428,6 +434,10 @@ function makeBannerHarness_(fromGas, opts) {
     // The real code sets .innerHTML (F3Go30-g9bi follow-up: the body may carry links/formatting).
     announcementHtml: function() { return fakeEl_('announcementText').innerHTML; },
     signupReminderModalHidden: function() { return fakeEl_('signupReminderModal').classList.has('hidden'); },
+    signupReminderPrimaryBtn: function() {
+      return ['signupReminderLaterBtn', 'signupReminderSignUpBtn'].filter(function(id) { return fakeEl_(id).classList.has('primary'); });
+    },
+    focusedId: function() { return elements.__focused || null; },
     signupReminderMonthLabel: function() { return fakeEl_('signupReminderMonthLabel').textContent; },
   };
 }
@@ -694,6 +704,46 @@ function makeBannerHarness_(fromGas, opts) {
   assert.equal(h.signupReminderModalHidden(), true, 'a non-live call must never show the popup');
 })();
 
+(function testSignupReminderDefaultActionFollowsSignUpDefault() {
+  // F3Go30-qy0m: until the final 2 days "Remind me later" is the highlighted + focused default;
+  // from then on "Sign Up" is. A client that gets no signUpDefault at all (older server) keeps the
+  // pre-existing look: Sign Up primary.
+  var early = makeBannerHarness_(false);
+  early.fns.applySignupReminderState_({ monthLabel: 'August 2026', signUpDefault: false });
+  assert.deepEqual(early.signupReminderPrimaryBtn(), ['signupReminderLaterBtn']);
+  assert.equal(early.focusedId(), 'signupReminderLaterBtn');
+
+  var late = makeBannerHarness_(false);
+  late.fns.applySignupReminderState_({ monthLabel: 'August 2026', signUpDefault: true });
+  assert.deepEqual(late.signupReminderPrimaryBtn(), ['signupReminderSignUpBtn']);
+  assert.equal(late.focusedId(), 'signupReminderSignUpBtn');
+
+  var legacy = makeBannerHarness_(false);
+  legacy.fns.applySignupReminderState_({ monthLabel: 'August 2026' });
+  assert.deepEqual(legacy.signupReminderPrimaryBtn(), ['signupReminderSignUpBtn']);
+})();
+
+(function testSignupReminderWaitsForACheckInOrTheDashboard() {
+  // F3Go30-qy0m: landing on the check-in page with a live reminder must NOT pop it up; it appears
+  // once the PAX checks in or opens the dashboard (armSignupReminder_), and a clear still hides it.
+  var h = makeBannerHarness_(false, { armed: false });
+  h.fns.applySignupReminderState_({ monthLabel: 'August 2026', signUpDefault: true });
+  assert.equal(h.signupReminderModalHidden(), true, 'must not show on landing');
+  h.fns.armSignupReminder_();
+  assert.equal(h.signupReminderModalHidden(), false, 'arming (check-in landed / dashboard opened) shows the pending reminder');
+  assert.equal(h.signupReminderMonthLabel(), 'August 2026');
+  h.fns.applySignupReminderState_(null);
+  assert.equal(h.signupReminderModalHidden(), true);
+  h.fns.armSignupReminder_();
+  assert.equal(h.signupReminderModalHidden(), true, 'a cleared reminder stays cleared when armed again');
+})();
+
+(function testSignupReminderArmHooksAreWiredIntoCheckInAndDashboard() {
+  var src = readStaticPage_();
+  assert.match(src, /function showStep\(name\) \{[\s\S]*?if \(name === 'dashboard'\) armSignupReminder_\(\);/, "showStep('dashboard') must arm the reminder");
+  assert.match(src, /function ackCheckinWrite_\([^)]*\) \{[\s\S]*?armSignupReminder_\(\);/, 'a landed check-in write must arm the reminder');
+})();
+
 (function testSignupReminderLaterSuppressesForTheRestOfTodayOnly() {
   var h = makeBannerHarness_(false);
   h.fns.applySignupReminderState_({ monthLabel: 'August 2026' });
@@ -790,3 +840,82 @@ function makeBannerHarness_(fromGas, opts) {
 })();
 
 console.log('test_static_page_client_invariants.js: all assertions passed');
+
+// ── F3Go30-iy5p: signed-up-for-next-month icon on the dashboard roster ───────────────────────
+(function testSignedUpIconHelperAndItsCallSites() {
+  var src = readStaticPage_();
+  var m = src.match(/  function signedUpIconHtml_\(member\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(m, 'signedUpIconHtml_ helper not found in index.html');
+  var fn = new Function('escapeHtml_', m[0] + '\nreturn signedUpIconHtml_;')(function(x) { return String(x); });
+  assert.equal(fn({ nextMonthSignedUp: false }), '', 'no icon when not signed up');
+  assert.equal(fn({}), '', 'no icon when the server sent no flag (older server / date-nav)');
+  var html = fn({ nextMonthSignedUp: true });
+  assert.match(html, /<svg[^>]*class="su-icon"/);
+  assert.match(html, /aria-label="Signed up for next month"/);
+  assert.match(html, /<circle cx="9" cy="7" r="4"/, 'Lucide user-check glyph');
+  // Both roster surfaces use the one helper (no hand-copied SVG at a second site).
+  assert.equal((src.match(/signedUpIconHtml_\(/g) || []).length, 3, 'definition + team tile + scorecard ladder');
+  assert.equal((src.match(/<circle cx="9" cy="7" r="4"/g) || []).length, 1, 'the icon SVG is defined once');
+})();
+
+// ── F3Go30-2hr6: button-tap telemetry ─────────────────────────────────────────────────────────
+function makeTapHarness_() {
+  var src = readStaticPage_();
+  var captured = [];
+  var body = extractFunction_(src, 'captureButtonTap_') + '\nreturn captureButtonTap_;';
+  var fn = new Function('captureClientTelemetry_', 'state', body)(
+    function(kind, action, extra) { captured.push({ kind: kind, action: action, extra: extra || {} }); },
+    { selectedDateIso: '2026-11-26' }
+  );
+  function evt(btn) { return { target: { closest: function() { return btn; } } }; }
+  return { fn: fn, captured: captured, evt: evt };
+}
+
+(function testButtonTapRecordsTheIdAndNothingElse() {
+  var t = makeTapHarness_();
+  t.fn(t.evt({ id: 'todayYesBtn', textContent: 'secret label text', value: 'x' }));
+  assert.equal(t.captured.length, 1);
+  assert.equal(t.captured[0].kind, 'tap');
+  assert.equal(t.captured[0].action, 'todayYesBtn');
+  assert.deepEqual(t.captured[0].extra, {}, 'no label text or other content is captured (and no new field names, F3Go30-u7nk)');
+})();
+
+(function testButtonTapCalendarSelectionButtonsCarryTheDate() {
+  var t = makeTapHarness_();
+  t.fn(t.evt({ id: 'selYesBtn' }));
+  assert.equal(t.captured[0].action, 'selYesBtn@2026-11-26');
+})();
+
+(function testButtonTapIgnoresNonButtonsAndIdlessButtonsAndNeverThrows() {
+  var t = makeTapHarness_();
+  t.fn(t.evt(null));
+  t.fn(t.evt({ id: '' }));
+  t.fn({});            // no target at all
+  t.fn(null);          // no event at all
+  assert.equal(t.captured.length, 0);
+})();
+
+(function testButtonTapListenerIsCapturePhaseOnDocument() {
+  var src = readStaticPage_();
+  assert.match(src, /document\.addEventListener\('click', captureButtonTap_, true\)/,
+    'capture phase, so the tap is queued even if the button handler throws or navigates away');
+})();
+
+(function testTapsCannotEvictErrorsFromTheTelemetryQueue() {
+  var src = readStaticPage_();
+  var consts = 'var CLIENT_TELEMETRY_QUEUE_MAX_ = 25, CLIENT_TELEMETRY_QUEUE_MAX_AGE_MS_ = 604800000, CLIENT_TELEMETRY_TAP_MAX_ = 15;';
+  var prune = new Function(consts + '\n' + extractFunction_(src, 'pruneClientTelemetryQueue_') + '\nreturn pruneClientTelemetryQueue_;')();
+  var now = Date.now(), list = [];
+  for (var i = 0; i < 8; i++) list.push({ id: 'e' + i, kind: 'error', ts: new Date(now - 100000 + i).toISOString() });
+  for (var j = 0; j < 40; j++) list.push({ id: 't' + j, kind: 'tap', ts: new Date(now - 50000 + j).toISOString() });
+  var pruned = prune(list);
+  assert.equal(pruned.filter(function(r) { return r.kind === 'error'; }).length, 8, 'every error survives a flood of taps');
+  assert.equal(pruned.filter(function(r) { return r.kind === 'tap'; }).length, 15, 'taps are capped, newest kept');
+  assert.equal(pruned.filter(function(r) { return r.kind === 'tap'; })[14].id, 't39');
+  assert.ok(pruned.length <= 25);
+  // Over the total cap with errors alone: oldest drops first, as before.
+  var errs = []; for (var k = 0; k < 30; k++) errs.push({ id: 'x' + k, kind: 'error', ts: new Date(now - 1000 + k).toISOString() });
+  var prunedErrs = prune(errs);
+  assert.equal(prunedErrs.length, 25);
+  assert.equal(prunedErrs[0].id, 'x5');
+})();

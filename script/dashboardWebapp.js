@@ -494,7 +494,7 @@ var dashboardWebappIdentityModule_ = gasRequire_('./dashboardIdentity.js', [
   'buildResolvedContextHandle_', 'monthInfoFromHandle_', 'resolveLeanIdentityFromHandle_',
   'resolveFullIdentityFromHandle_', 'resolveNextMonthRegistrationStatus_dw_',
   'resetNextMonthRegistrationStatusMemo_',
-  'checkNextMonthRegistration_', 'resolveSignupReminder_dw_', 'resolveCheckinDayTarget_',
+  'checkNextMonthRegistration_', 'resolveSignupReminder_dw_', 'annotateNextMonthSignedUp_dw_', 'resolveCheckinDayTarget_',
   'resolveCheckinToken_dw_', 'resolveActiveAnnouncement_dw_', 'checkinClientConfig_dw_',
 ]);
 var buildTrackerValuesFromPaxCache_ = dashboardWebappIdentityModule_.buildTrackerValuesFromPaxCache_;
@@ -519,6 +519,7 @@ var resolveNextMonthRegistrationStatus_dw_ = dashboardWebappIdentityModule_.reso
 var resetNextMonthRegistrationStatusMemo_ = dashboardWebappIdentityModule_.resetNextMonthRegistrationStatusMemo_;
 var checkNextMonthRegistration_ = dashboardWebappIdentityModule_.checkNextMonthRegistration_;
 var resolveSignupReminder_dw_ = dashboardWebappIdentityModule_.resolveSignupReminder_dw_;
+var annotateNextMonthSignedUp_dw_ = dashboardWebappIdentityModule_.annotateNextMonthSignedUp_dw_;
 var resolveCheckinDayTarget_ = dashboardWebappIdentityModule_.resolveCheckinDayTarget_;
 var resolveCheckinToken_dw_ = dashboardWebappIdentityModule_.resolveCheckinToken_dw_;
 var resolveActiveAnnouncement_dw_ = dashboardWebappIdentityModule_.resolveActiveAnnouncement_dw_;
@@ -1513,6 +1514,14 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
   });
   var rosterLoopMs = Date.now() - tRosterLoop0;
 
+  // F3Go30-iy5p: signed-up-for-next-month flag on every roster row (additive field; installed
+  // clients ignore it). Failure-tolerant — see annotateNextMonthSignedUp_dw_.
+  try {
+    annotateNextMonthSignedUp_dw_(allPaxRows, getCurrentAndNextMonths_dw_(templateSpreadsheet, null, payload.contextDate), monthInfo.sheetId);
+  } catch (e) {
+    GasLogger.log('checkinWebapp.nextMonthSignedUp.error', { error: String(e && e.message || e) });
+  }
+
   // F3Go30-csfe.1: identity.matched is false for a board-only view (viewer has no row in this
   // month — e.g. previewing next month's roster before registering). Every field below reads
   // identity.rowIndex/userRow, neither of which exist in that case — skip straight to the
@@ -1879,6 +1888,7 @@ if (typeof module !== 'undefined' && module.exports) {
     resolveNextMonthRegistrationStatus_dw_: resolveNextMonthRegistrationStatus_dw_,
     resetNextMonthRegistrationStatusMemo_: resetNextMonthRegistrationStatusMemo_,
     resolveSignupReminder_dw_: resolveSignupReminder_dw_,
+    annotateNextMonthSignedUp_dw_: annotateNextMonthSignedUp_dw_,
     buildMonthGridEntries_: buildMonthGridEntries_,
     isStrictlyPastCalendarDate_: isStrictlyPastCalendarDate_,
     validateCheckinSubmitDayValue_: validateCheckinSubmitDayValue_,
