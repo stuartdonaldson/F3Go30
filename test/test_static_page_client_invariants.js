@@ -854,7 +854,7 @@ console.log('test_static_page_client_invariants.js: all assertions passed');
   assert.match(html, /aria-label="Signed up for next month"/);
   assert.match(html, /<circle cx="9" cy="7" r="4"/, 'Lucide user-check glyph');
   // Both roster surfaces use the one helper (no hand-copied SVG at a second site).
-  assert.equal((src.match(/signedUpIconHtml_\(/g) || []).length, 3, 'definition + team tile + scorecard ladder');
+  assert.equal((src.match(/signedUpIconHtml_\(/g) || []).length, 4, 'definition + team tile + scorecard ladder + PAX board (boardNameHtml_)');
   assert.equal((src.match(/<circle cx="9" cy="7" r="4"/g) || []).length, 1, 'the icon SVG is defined once');
 })();
 

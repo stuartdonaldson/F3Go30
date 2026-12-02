@@ -252,6 +252,8 @@
   .board-row.me { background: var(--soft-bg); font-weight: bold; }
   .board-row-main { display: flex; align-items: center; gap: 8px; justify-content: space-between; font-size: 15px; }
   .board-row-main .bname { width: 117px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-weight: bold; }
+  .board-row-main .bname { display: flex; align-items: center; }
+  .board-row-main .bname .bname-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .board-row-main .bstatus { width: 20px; flex-shrink: 0; text-align: center; }
   .board-row-main .bpct { width: 30px; flex-shrink: 0; text-align: right; font-family: monospace; font-weight: bold; }
   /* Scorecard's future-month roster (F3Go30-enwp follow-up): same .board-row-main a day-scoped
@@ -4978,6 +4980,12 @@
       '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>';
   }
 
+  /** F3Go30-iy5p AC4: PAX BOARD name cell — the name in an ellipsis-truncating span plus the
+   * signed-up icon outside it, so a long name never pushes the icon out of view. */
+  function boardNameHtml_(member) {
+    return '<span class="bname-text">' + escapeHtml_(member.name) + '</span>' + signedUpIconHtml_(member);
+  }
+
   function renderTeamTile_(member, isMe, currentDay, checkinStatus) {
     var el = document.createElement('div');
     el.className = 'team-tile' + (isMe ? ' me' : '');
@@ -5406,7 +5414,7 @@
         mainEl.className = 'board-row-main';
         var nameEl = document.createElement('span');
         nameEl.className = 'bname';
-        nameEl.textContent = m.name;
+        nameEl.innerHTML = boardNameHtml_(m);
         var pctEl = document.createElement('span');
         pctEl.className = 'bpct';
         pctEl.style.color = scoreColor_(m.scorePct);
