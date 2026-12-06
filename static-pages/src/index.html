@@ -938,7 +938,7 @@
         <button id="dateNextBtn" class="date-nav-btn" title="Next day"><svg viewBox="0 0 24 24" fill="none"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
       <div class="stats-row">
-        <div class="stat-card stat-card-clickable" id="dMonthProgressTile" role="button" tabindex="0" title="Edit today's/yesterday's check-in">
+        <div class="stat-card stat-card-clickable" id="dMonthProgressTile" role="button" tabindex="0" title="View the whole month">
           <div class="stat-label">MONTH PROGRESS</div>
           <div id="dMonthRing"></div>
         </div>
@@ -4104,9 +4104,15 @@
       : loadDashboard_();
     pending.finally(function() { setButtonLoading_(btn, false); });
   });
-  $('dMonthProgressTile').addEventListener('click', function() { showStep('checkin'); });
+  // Month Progress tile -> the check-in step with the whole-month calendar open (same view as
+  // its "Show month calendar" toggle); a calendar already open is left as is.
+  function openCheckinMonthCalendar_() {
+    showStep('checkin');
+    if (!state.advancedOpen) $('advancedToggleBtn').click();
+  }
+  $('dMonthProgressTile').addEventListener('click', openCheckinMonthCalendar_);
   $('dMonthProgressTile').addEventListener('keydown', function(e) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showStep('checkin'); }
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openCheckinMonthCalendar_(); }
   });
 
   // ── Step: signup (F3Go30-833s.9) ────────────────────────────────────────

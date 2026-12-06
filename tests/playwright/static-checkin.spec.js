@@ -327,6 +327,9 @@ test.describe('Static check-in front end (client, live SIT)', () => {
     // Restore original status so repeated runs don't accumulate drift on the shared fixture PAX.
     await page.locator('#dMonthProgressTile').click();
     await expect(page.locator('#step-checkin')).toBeVisible({ timeout: LIVE_ROUND_TRIP_MS });
+    // The tile opens the whole-month calendar; close it to reach the today/yesterday buttons.
+    await expect(page.locator('#advancedGrid')).toBeVisible();
+    await page.locator('#advancedToggleBtn').click();
     await page.locator(restoreBtnId).click();
     await expect.poll(async () => {
       const check = await page.request.post(checkinUrl + '?cmd=checkin', {
