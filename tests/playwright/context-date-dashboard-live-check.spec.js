@@ -82,6 +82,7 @@ test.describe('Dashboard contextDate override (client, live SIT)', () => {
   // Chosen from SIT's own tracker data in beforeAll, never from the calendar: runAutoGenerate
   // skips any month it missed, so "last calendar month has a tracker" is not a safe assumption
   // (SIT had no 2026-11 tracker on 2026-12-07, and the server then falls back to an older one).
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
   let contextDateIso;
   let expectedMonthKey;
 
@@ -97,12 +98,11 @@ test.describe('Dashboard contextDate override (client, live SIT)', () => {
     const identify = await ensureFixturePaxIdentified_(request, checkinUrl, DEMO_PAX, sessionGuid);
 
     // Latest tracker month strictly before the current one (availableMonths is sorted ascending).
-    const todayKey = new Date().toISOString().slice(0, 7);
-    const months = (identify.availableMonths || []).filter((m) => m.monthKey < todayKey);
+        const months = (identify.availableMonths || []).filter((m) => m.monthKey < currentMonthKey);
     if (!months.length) {
       throw new Error(
         'context-date-dashboard-live-check precondition: SIT has no tracker for any month before ' +
-        todayKey + ' (availableMonths=' + JSON.stringify((identify.availableMonths || []).map((m) => m.monthKey)) +
+        currentMonthKey + ' (availableMonths=' + JSON.stringify((identify.availableMonths || []).map((m) => m.monthKey)) +
         '). Create a prior-month tracker on SIT (createTrackerForMonth) to run this spec.'
       );
     }
@@ -156,7 +156,7 @@ test.describe('Dashboard contextDate override (client, live SIT)', () => {
     expect(payload.ok).not.toBe(false);
     expect(payload.monthKey).toBe(expectedMonthKey);
     // The bug-specific check: an ignored override resolves the real current month.
-    expect(payload.monthKey).not.toBe(new Date().toISOString().slice(0, 7));
+    expect(payload.monthKey).not.toBe(currentMonthKey);
 
     // UI-level confirmation: the same contextDate-resolved month is what the dashboard actually
     // shows once opened.
