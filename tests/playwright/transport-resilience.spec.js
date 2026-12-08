@@ -259,4 +259,43 @@ test.describe('Client transport resilience (F3Go30-313u)', () => {
     await expect(page.locator('#writeConfirmNotice')).toBeHidden();
     expect(attempts.filter((a) => a === 'checkin')).toHaveLength(1);
   });
+
+  // ── F3Go30-5c2a.8 AC10: a transport-failed bonusAdd is confirmed by a bonusList probe ──────
+  test('5c2a.8 AC10: a bonusAdd whose response was dropped but whose row landed shows no error banner', async ({ page }) => {
+    const todayIso = isoToday_();
+    await page.goto(`${staticOrigin}/index.html?webapp=${encodeURIComponent(FAKE_WEBAPP_URL)}`);
+    let written = null; // the fake server "records the write" when the (dropped) POST arrives
+    const attempts = await interceptExec(page, async (route, action) => {
+      if (action === 'identify') return jsonBody(route, identifyResponse_(todayIso));
+      if (action === 'bonusAdd') { written = JSON.parse(route.request().postData()); return route.abort('failed'); }
+      if (action === 'bonusList') {
+        const entries = written ? [{ rowIndex: 5, type: written.type, whenIso: written.whenIso,
+          message: written.message, link: written.link }] : [];
+        return jsonBody(route, { ok: true, entries });
+      }
+      return jsonBody(route, { ok: true });
+    });
+    await page.locator('#idF3Name').fill('ConfirmTest');
+    await page.locator('#idEmail').fill('confirmtest@example.com');
+    await page.locator('#identifyBtn').click();
+    await expect(page.locator('#step-checkin')).toBeVisible({ timeout: 15000 });
+    await page.evaluate(() => {
+      window.__bannerEverShown = false;
+      const b = document.getElementById('apiErrorBanner');
+      new MutationObserver(() => { if (!b.classList.contains('hidden')) window.__bannerEverShown = true; })
+        .observe(b, { attributes: true, attributeFilter: ['class'] });
+    });
+    await page.locator('#bonusBtn').click();
+    await page.locator('#bonusAddBtn').click();
+    await expect(page.locator('#bonusFormCard')).toBeVisible();
+    await page.locator('#bonusMessage').fill('Brought a friend');
+    await page.locator('#bonusLink').fill('https://example.com/slack/1');
+    await page.locator('#bonusSaveBtn').click();
+
+    await expect(page.locator('#bonusFormCard')).toBeHidden({ timeout: 15000 });
+    await expect(page.locator('#apiErrorBanner')).toBeHidden();
+    await expect(page.locator('#writeConfirmNotice')).toBeHidden();
+    expect(await page.evaluate(() => window.__bannerEverShown)).toBe(false);
+    expect(attempts.filter((a) => a === 'bonusAdd')).toHaveLength(1); // never replayed
+  });
 });

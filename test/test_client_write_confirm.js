@@ -16,12 +16,15 @@ const {
 var CHECKIN_FUNCTIONS_ = [
   'hideApiError_', 'setButtonLoading_', 'valueToStatus_', 'monthKeyOf_', 'parseIsoDate_', 'showApiError_',
   'submitCheckinWrite_', 'ackCheckinWrite_', 'checkinProbe_', 'confirmCheckinWrite_', 'setWriteConfirmNotice_',
+  'bonusProbe_', 'applyBonusSaved_', 'confirmBonusWrite_', 'submitBonusSave_',
 ];
 
 function makeHarness_(opts) {
   opts = opts || {};
   var src = readStaticPage_();
-  var body = extractFunction_(src, 'hashString_') + '\n' + extractTransportBlock_(src) + '\n' +
+  // bonusFormGen_ / BONUS_ERROR_TEXT_ are file-level vars the extracted bonus functions close over.
+  var body = 'var bonusFormGen_ = 0; var BONUS_ERROR_TEXT_ = { locked: "Bonus Tracker is busy right now" };\n' +
+    extractFunction_(src, 'hashString_') + '\n' + extractTransportBlock_(src) + '\n' +
     CHECKIN_FUNCTIONS_.map(function(n) { return extractFunction_(src, n); }).join('\n');
 
   var clock = makeFakeClock_();
@@ -45,7 +48,7 @@ function makeHarness_(opts) {
     locallyWrittenIso: {}, writeGenByIso_: {}, board: {}, pendingSelfWrites: {}, calMonthKey: '2026-09',
     monthGrid: [], lastEditedDayIso: null,
   };
-  var calls = { revert: [], apply: [], boardMonthGrid: 0, snapshotPatch: [] };
+  var calls = { bonusInvalidate: [], bonusClosed: 0, bonusList: 0, bonusReport: [], revert: [], apply: [], boardMonthGrid: 0, snapshotPatch: [] };
   var fakeLocalStorage = makeFakeLocalStorage_();
 
   var factory = new Function(
@@ -53,9 +56,11 @@ function makeHarness_(opts) {
     'fetch', 'setTimeout', 'clearTimeout', 'Date', 'AbortController', '$', 'window', 'localStorage', 'navigator',
     'state', 'SITE_Q_NAME', 'SITE_Q_EMAIL', 'applyOwnDayWrite_', 'revertOwnDayWrite_', 'boardMonthGrid_',
     'loadDashboard_', 'loadCalMonth_', 'loadBonusList_', 'isoDate_', 'patchCheckinSnapshot_', 'SAVED_IDENTITY_TOKEN', 'armSignupReminder_',
+    'invalidateMonthCacheFor_', 'closeBonusForm_', 'reportBonusSaveOutcome_',
     body +
     '\nreturn { confirmWrite_: confirmWrite_, submitCheckinWrite_: submitCheckinWrite_, checkinProbe_: checkinProbe_,' +
-    '\n  hideApiError_: hideApiError_, setWriteConfirmNotice_: setWriteConfirmNotice_ };'
+    '\n  hideApiError_: hideApiError_, setWriteConfirmNotice_: setWriteConfirmNotice_, bonusProbe_: bonusProbe_,' +
+    '\n  submitBonusSave_: submitBonusSave_, bumpBonusFormGen_: function() { bonusFormGen_++; } };'
   );
   var fns = factory(
     'https://example.test/exec', 'checkin', 'testns', '', '2.6.6.0',
@@ -70,9 +75,12 @@ function makeHarness_(opts) {
     function(dateIso, value) { calls.apply.push([dateIso, value]); },
     function(dateIso) { calls.revert.push(dateIso); },
     function() { calls.boardMonthGrid++; return []; },
-    function() {}, function() {}, function() {}, String,
+    function() {}, function() {}, function() { calls.bonusList++; return Promise.resolve(); }, String,
     function(token, dateIso, status) { calls.snapshotPatch.push([token, dateIso, status]); }, 'tok-lj',
-    function() { calls.armReminder = (calls.armReminder || 0) + 1; }
+    function() { calls.armReminder = (calls.armReminder || 0) + 1; },
+    function(iso) { calls.bonusInvalidate.push(iso); },
+    function() { calls.bonusClosed++; },
+    function(rowIndex, whenIso) { calls.bonusReport.push([rowIndex, whenIso]); }
   );
 
   return Object.assign(fns, {
@@ -408,6 +416,151 @@ function testCheckinWriteIntentSurvivesAFailedSend_() {
   });
 }
 
+// ── F3Go30-5c2a.8: bonusAdd / bonusEdit via a bonusList probe ───────────────────────────────────
+
+var BONUS_ADD_ = { f3Name: 'Little John', email: 'lj@example.test', type: 'EHing FNG', whenIso: '2026-09-09', message: 'Brought Bob', link: 'https://x.test/1' };
+function bonusList_(entries) { return { ok: true, entries: entries }; }
+function bonusEntry_(over) { return Object.assign({ rowIndex: 7, type: 'EHing FNG', whenIso: '2026-09-09', message: 'Brought Bob', link: 'https://x.test/1' }, over || {}); }
+
+function makeBonusHarness_(listImpl, action) {
+  var h = makeHarness_({ fetchImpl: function(call) {
+    if (call.body.action === 'bonusAdd' || call.body.action === 'bonusEdit') return Promise.reject(new TypeError('Failed to fetch'));
+    return listImpl(call);
+  } });
+  h.el('bonusType').value = BONUS_ADD_.type;
+  h.el('bonusWhen').value = BONUS_ADD_.whenIso;
+  h.el('bonusMessage').value = '  ' + BONUS_ADD_.message + ' ';
+  h.el('bonusLink').value = BONUS_ADD_.link;
+  if (action === 'bonusEdit') {
+    h.state.bonusEditingRowIndex = 7;
+    h.state.bonusEditingOriginalWhenIso = '2026-09-01';
+    h.state.bonusEditingOriginalSnapshot = { type: 'Other', whenIso: '2026-09-09', message: 'old', link: '' };
+  }
+  return h;
+}
+
+async function testBonusAddLandedShowsNoBannerAndRunsSuccessBody_() {
+  var h = makeBonusHarness_(function() { return json_(bonusList_([bonusEntry_({ rowIndex: 12 })])); }, 'bonusAdd');
+  var btn = makeBtn_();
+  h.submitBonusSave_(btn);
+  await settle_(h);
+  assert.equal(h.el('apiErrorBanner').hidden, true);
+  assert.equal(h.fetchCallsFor('bonusList')[0].body.dateISO, '2026-09-09');
+  assert.equal(h.fetchCallsFor('bonusAdd').length, 1, 'never replayed');
+  assert.deepEqual(h.calls.bonusInvalidate, ['2026-09-09']);
+  assert.equal(h.calls.bonusClosed, 1);
+  assert.equal(h.calls.bonusList, 1);
+  assert.deepEqual(h.calls.bonusReport, [[12, '2026-09-09']], 'rowIndex comes from the matched probe entry');
+  assert.equal(h.el('writeConfirmNotice').hidden, true);
+  assert.equal(btn.dataset.saving, undefined);
+  var recs = h.errorRecords();
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].action, 'bonusAdd');
+  assert.equal(recs[0].confirmOutcome, 'landed');
+}
+
+async function testBonusEditLandedSameMonthRequiresSameRow_() {
+  var h = makeBonusHarness_(function() { return json_(bonusList_([bonusEntry_({ rowIndex: 7 })])); }, 'bonusEdit');
+  h.state.bonusEditingOriginalWhenIso = '2026-09-01';
+  h.submitBonusSave_(makeBtn_());
+  await settle_(h);
+  assert.equal(h.el('apiErrorBanner').hidden, true);
+  assert.deepEqual(h.calls.bonusInvalidate, ['2026-09-09', '2026-09-01']);
+  assert.equal(h.calls.bonusClosed, 1);
+  assert.deepEqual(h.calls.bonusReport, [[7, '2026-09-09']]);
+  assert.equal(h.errorRecords()[0].action, 'bonusEdit');
+}
+
+async function testBonusEditSameMonthIdenticalRowElsewhereIsNotLanded_() {
+  var h = makeBonusHarness_(function() { return json_(bonusList_([bonusEntry_({ rowIndex: 99 })])); }, 'bonusEdit');
+  h.submitBonusSave_(makeBtn_());
+  await settle_(h);
+  assert.equal(h.el('apiErrorBanner').hidden, false, 'same-month edit rewrites in place: a different row is not our edit');
+  assert.equal(h.errorRecords()[0].confirmOutcome, 'missing');
+}
+
+async function testBonusEditCrossMonthMatchesOnContentOnly_() {
+  var h = makeBonusHarness_(function() { return json_(bonusList_([bonusEntry_({ rowIndex: 99 })])); }, 'bonusEdit');
+  h.state.bonusEditingOriginalWhenIso = '2026-08-01';
+  h.submitBonusSave_(makeBtn_());
+  await settle_(h);
+  assert.equal(h.el('apiErrorBanner').hidden, true);
+  assert.deepEqual(h.calls.bonusReport, [[99, '2026-09-09']]);
+}
+
+async function testBonusMissingShowsTodaysBanner_() {
+  var h = makeBonusHarness_(function() { return json_(bonusList_([])); }, 'bonusAdd');
+  h.submitBonusSave_(makeBtn_());
+  await settle_(h);
+  assert.equal(h.el('apiErrorBanner').hidden, false);
+  assert.equal(h.el('apiErrorHeadline').textContent, 'Couldn’t reach the server.');
+  assert.equal(h.calls.bonusClosed, 0);
+  assert.equal(h.errorRecords().length, 1);
+  assert.equal(h.errorRecords()[0].confirmOutcome, 'missing');
+}
+
+async function testBonusUnknownWhenEveryProbeLost_() {
+  var h = makeBonusHarness_(function() { return Promise.reject(new TypeError('Failed to fetch')); }, 'bonusAdd');
+  h.submitBonusSave_(makeBtn_());
+  await settle_(h);
+  assert.equal(h.el('apiErrorBanner').hidden, false);
+  assert.equal(h.errorRecords()[0].confirmOutcome, 'unknown');
+  assert.equal(h.errorRecords()[0].confirmAttempts, 3);
+  assert.equal(h.calls.bonusClosed, 0);
+}
+
+function testBonusPredicateRejectsSameDaySameTypeDifferentMessage_() {
+  var h = makeHarness_({ fetchImpl: function() { return json_({}); } });
+  var d = h.bonusProbe_('bonusAdd', BONUS_ADD_, null);
+  assert.equal(d.landed(bonusList_([bonusEntry_({ message: 'Something else' })])), false);
+  assert.equal(d.landed(bonusList_([bonusEntry_({ link: 'https://x.test/2' })])), false);
+  assert.equal(d.landed(bonusList_([bonusEntry_({ type: 'Other' })])), false);
+  assert.equal(d.landed(bonusList_([bonusEntry_({ message: ' Brought Bob ' })])), true, 'trimmed comparison');
+  assert.equal(d.landed({ ok: true }), false);
+}
+
+async function testBonusSupersededDoesNotCloseNewerForm_() {
+  var release;
+  var h = makeBonusHarness_(function() {
+    return new Promise(function(resolve) { release = function() { resolve({ ok: true, status: 200, json: function() { return Promise.resolve(bonusList_([bonusEntry_()])); } }); }; });
+  }, 'bonusAdd');
+  h.submitBonusSave_(makeBtn_());
+  await flush_(); await flush_();
+  h.bumpBonusFormGen_(); // PAX reopened / cancelled the form while confirming
+  release();
+  await settle_(h);
+  assert.equal(h.calls.bonusClosed, 0, 'the newer form is left alone');
+  assert.deepEqual(h.calls.bonusInvalidate, ['2026-09-09'], 'caches still invalidated');
+  assert.equal(h.calls.bonusList, 1, 'list still reloaded');
+  assert.equal(h.el('apiErrorBanner').hidden, true);
+}
+
+async function testBonusButtonStaysLoadingUntilConfirmed_() {
+  var release;
+  var h = makeBonusHarness_(function() {
+    return new Promise(function(resolve) { release = function() { resolve({ ok: true, status: 200, json: function() { return Promise.resolve(bonusList_([bonusEntry_()])); } }); }; });
+  }, 'bonusAdd');
+  var btn = makeBtn_();
+  h.submitBonusSave_(btn);
+  await flush_(); await flush_();
+  assert.equal(btn.dataset.saving, '1', 'Save stays loading while confirming');
+  assert.equal(h.el('writeConfirmNotice').hidden, false);
+  release();
+  await settle_(h);
+  assert.equal(btn.dataset.saving, undefined);
+}
+
+async function testBonusServerAnsweredErrorStaysInlineAndNeverConfirms_() {
+  var h = makeHarness_({ fetchImpl: function() { return json_({ ok: false, error: 'locked' }); } });
+  h.el('bonusType').value = 'EHing FNG'; h.el('bonusWhen').value = '2026-09-09'; h.el('bonusMessage').value = 'm'; h.el('bonusLink').value = '';
+  h.submitBonusSave_(makeBtn_());
+  await settle_(h);
+  assert.equal(h.el('bonusFormError').hidden, false);
+  assert.equal(h.el('apiErrorBanner').hidden, true, 'not in the banner');
+  assert.equal(h.fetchCallsFor('bonusList').length, 0, 'never enters confirmation');
+  assert.equal(h.errorRecords().length, 0);
+}
+
 (async function main() {
   var tests = [
     testLanded_, testMissing_, testLostProbesThenLanded_, testAttemptCapIsUnknownNeverMissing_, testDeadlineIsUnknown_,
@@ -418,6 +571,11 @@ function testCheckinWriteIntentSurvivesAFailedSend_() {
     testSupersededWriteAbandonsItsConfirmationSilently_, testSupersededBeforeConfirmationStartsNeverProbes_,
     testServerAnsweredErrorIsUnchanged_, testNoticeAndBannerAreIndependent_, testSuccessfulWriteIsUnchanged_,
     testCheckinWriteIntentIsRecordedBeforeSendAndJoinsTheRequest_, testCheckinWriteIntentSurvivesAFailedSend_,
+    testBonusAddLandedShowsNoBannerAndRunsSuccessBody_, testBonusEditLandedSameMonthRequiresSameRow_,
+    testBonusEditSameMonthIdenticalRowElsewhereIsNotLanded_, testBonusEditCrossMonthMatchesOnContentOnly_,
+    testBonusMissingShowsTodaysBanner_, testBonusUnknownWhenEveryProbeLost_,
+    testBonusPredicateRejectsSameDaySameTypeDifferentMessage_, testBonusSupersededDoesNotCloseNewerForm_,
+    testBonusButtonStaysLoadingUntilConfirmed_, testBonusServerAnsweredErrorStaysInlineAndNeverConfirms_,
   ];
   for (var i = 0; i < tests.length; i++) {
     try { await tests[i](); } catch (e) { console.error('FAIL ' + tests[i].name); throw e; }

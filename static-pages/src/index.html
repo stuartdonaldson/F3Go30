@@ -6141,6 +6141,7 @@
   }
 
   function openBonusForm_(entry) {
+    bonusFormGen_++;
     hideBonusSaveNotice_();
     state.bonusEditingRowIndex = entry ? entry.rowIndex : null;
     state.bonusEditingOriginalWhenIso = entry ? (state.bonusListContextIso || contextTodayIso_()) : null;
@@ -6160,6 +6161,7 @@
   }
 
   function closeBonusForm_() {
+    bonusFormGen_++;
     $('bonusFormCard').classList.add('hidden');
     state.bonusEditingRowIndex = null;
     state.bonusEditingOriginalWhenIso = null;
@@ -6215,8 +6217,77 @@
     bonus_sheet_full: 'This month’s Bonus Tracker is full — please contact your Q.',
   };
 
-  $('bonusSaveBtn').addEventListener('click', function() {
-    var btn = this;
+  // F3Go30-5c2a.8: bumped whenever the bonus form is opened or closed, so a confirmation that
+  // outlives its form can tell it has been superseded (mirrors confirmCheckinWrite_'s check).
+  var bonusFormGen_ = 0;
+
+  /** The read-back probe for bonusAdd AND bonusEdit (F3Go30-5c2a.8): re-reads the PAX's bonusList
+   * for the month of the saved date and looks for the SUBMITTED content (for an edit, the edited
+   * content). The match is the client-side mirror of findDuplicateBonusEntry_
+   * (script/bonusWebapp.js) — full content (type + whenIso + trimmed message + trimmed link), not
+   * PAX+date+type, so two genuinely distinct same-day entries are never conflated; keep the two in
+   * step. bonusAdd is idempotent server-side (a replay is a dedupe hit), so "landed" == "a replay
+   * would dedupe": a pre-existing identical entry reading as landed is correct. bonusEdit is the
+   * one write here that is NOT safe to replay (its original snapshot no longer matches once the
+   * first attempt lands, so a replay returns not_found) — which is exactly why read-back
+   * confirmation, not retry, is the mechanism. A same-month edit rewrites in place, so it must also
+   * keep payload.rowIndex; a cross-month edit appends in the new sheet (a different rowIndex), so
+   * content alone decides. The matched entry (for its rowIndex) is left on desc.matched. */
+  function bonusProbe_(action, payload, originalWhenIso) {
+    var sameMonthEdit = action === 'bonusEdit' &&
+      String(payload.whenIso || '').slice(0, 7) === String(originalWhenIso || '').slice(0, 7);
+    var desc = {
+      action: action,
+      matched: null,
+      probe: function() {
+        return callApi('bonusList', { f3Name: payload.f3Name, email: payload.email, dateISO: payload.whenIso });
+      },
+      landed: function(res) {
+        var entries = (res && res.entries) || [];
+        desc.matched = entries.filter(function(e) {
+          return e.type === payload.type && e.whenIso === payload.whenIso &&
+            String(e.message || '').trim() === String(payload.message || '').trim() &&
+            String(e.link || '').trim() === String(payload.link || '').trim() &&
+            (!sameMonthEdit || e.rowIndex === payload.rowIndex);
+        })[0] || null;
+        return !!desc.matched;
+      }
+    };
+    return desc;
+  }
+
+  /** The success bookkeeping for a saved bonus, shared by the normal and the confirmed path.
+   * `closeForm` false = the form was superseded while confirming: leave the newer form alone. */
+  function applyBonusSaved_(payload, originalWhenIso, rowIndex, closeForm) {
+    // Bonus totals are baked into the cached per-month dashboard payload (see state.board
+    // above); a save here would otherwise leave the dashboard showing pre-edit bonus totals
+    // until the user navigates months, mirroring the checkin invalidation pattern.
+    invalidateMonthCacheFor_(payload.whenIso);
+    if (originalWhenIso) invalidateMonthCacheFor_(originalWhenIso);
+    if (closeForm) closeBonusForm_();
+    return loadBonusList_().then(function() {
+      reportBonusSaveOutcome_(rowIndex, payload.whenIso);
+    });
+  }
+
+  /** Confirms a transport-failed bonusAdd/bonusEdit (5c2a.8). Exactly one kind:'error' record:
+   * 'landed' captures it here; 'missing'/'unknown' hand the extras to showApiError_. Returns the
+   * promise so the Save button stays loading until confirmation resolves. */
+  function confirmBonusWrite_(action, payload, originalWhenIso, formGen, err) {
+    setWriteConfirmNotice_(true);
+    var desc = bonusProbe_(action, payload, originalWhenIso);
+    return confirmWrite_(desc).then(function(r) {
+      setWriteConfirmNotice_(false);
+      var extra = { confirmOutcome: r.outcome, confirmAttempts: r.attempts, confirmElapsedMs: r.elapsedMs };
+      if (r.outcome === 'landed') {
+        captureClientError_(action, err, extra);
+        return applyBonusSaved_(payload, originalWhenIso, desc.matched && desc.matched.rowIndex, formGen === bonusFormGen_);
+      }
+      showApiError_(action, err, extra);
+    }).catch(function() { setWriteConfirmNotice_(false); });
+  }
+
+  function submitBonusSave_(btn) {
     var payload = {
       f3Name: state.f3Name,
       email: state.email,
@@ -6228,25 +6299,22 @@
     $('bonusFormError').classList.add('hidden');
     hideApiError_();
     var action = state.bonusEditingRowIndex ? 'bonusEdit' : 'bonusAdd';
+    var originalWhenIso = state.bonusEditingOriginalWhenIso;
+    var formGen = bonusFormGen_;
     if (state.bonusEditingRowIndex) {
       payload.rowIndex = state.bonusEditingRowIndex;
-      payload.originalWhenIso = state.bonusEditingOriginalWhenIso;
+      payload.originalWhenIso = originalWhenIso;
       payload.original = state.bonusEditingOriginalSnapshot;
     }
     setButtonLoading_(btn, true, 'Saving…');
     callApi(action, payload)
       .then(function(res) {
-        // Bonus totals are baked into the cached per-month dashboard payload (see state.board
-        // above); a save here would otherwise leave the dashboard showing pre-edit bonus totals
-        // until the user navigates months, mirroring the checkin invalidation pattern.
-        invalidateMonthCacheFor_(payload.whenIso);
-        if (state.bonusEditingOriginalWhenIso) {
-          invalidateMonthCacheFor_(state.bonusEditingOriginalWhenIso);
-        }
-        closeBonusForm_();
-        return loadBonusList_().then(function() {
-          reportBonusSaveOutcome_(res && res.rowIndex, payload.whenIso);
-        });
+        return applyBonusSaved_(payload, originalWhenIso, res && res.rowIndex, true);
+      }, function(err) {
+        // F3Go30-5c2a.8: a response lost below HTTP does not mean the write did not land — confirm
+        // by read-back. A server-answered error (incl. every BONUS_ERROR_TEXT_ key) is unchanged.
+        if (err && err.isTransport) return confirmBonusWrite_(action, payload, originalWhenIso, formGen, err);
+        throw err;
       })
       .catch(function(err) {
         var msg = BONUS_ERROR_TEXT_[err && err.message] || null;
@@ -6260,7 +6328,9 @@
       .finally(function() {
         setButtonLoading_(btn, false);
       });
-  });
+  }
+
+  $('bonusSaveBtn').addEventListener('click', function() { submitBonusSave_(this); });
 
   // F3Go30-833s.14: an installed PWA resumed from background stays alive in memory — no
   // pageshow.persisted fires (that only covers the bfcache-restore case, see the listener near
