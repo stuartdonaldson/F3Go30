@@ -99,9 +99,9 @@ const signupEmail = require('../script/signupEmail.js');
 // one ahead. Copy that presumes they can check in today is wrong half the time, and the done
 // card now shares this vocabulary, so it has to hold on both surfaces.
 {
-  const copy = require('../script/signupEmail.js').CHECKIN_EMAIL_COPY_;
+  const copy = require('../script/signupEmail.js').resolveCheckinEmailCopy_();
 
-  assert.ok(copy, 'CHECKIN_EMAIL_COPY_ must be exported so the done card can be checked against it');
+  assert.ok(copy, 'resolveCheckinEmailCopy_ must be exported so the done card can be checked against it');
 
   var joined = [copy.checkinHeading, copy.checkinIntro, copy.checkinLabel, copy.dashboardNote].join(' ');
   assert.doesNotMatch(joined, /\btoday\b/i,
@@ -121,6 +121,26 @@ const signupEmail = require('../script/signupEmail.js');
   });
   assert.ok(msg.htmlBody.indexOf(copy.notYetNote) !== -1, 'HTML body carries the not-yet note');
   assert.ok(msg.body.indexOf(copy.notYetNote) !== -1, 'plaintext body carries the not-yet note');
+}
+
+
+// --- F3Go30-b8zp: the shared Add-to-Home-Screen guide link appears in both renderings ---
+{
+  const { buildHomeScreenNudge_ } = require('../script/Utilities.js');
+  global.STATIC_PAGES_BASE_URL_ = 'https://static.example/';
+  try {
+    const nudge = buildHomeScreenNudge_();
+    assert.match(nudge.guideUrl, /how-it-works\.html#save-to-home-screen$/);
+    const m = signupEmail.buildSignupReuseEmailTemplate_({
+      mode: 'new_signup', f3Name: 'Anchor', trackerUrl: 'https://tracker.example.com',
+      checkinSessionGuid: 'sess-123', summaryLines: ['Who: Leader'], registrationMonth: 'July 2026',
+    });
+    assert.ok(m.body.indexOf(nudge.guideUrl) !== -1, 'plaintext carries the shared guide link');
+    assert.ok(m.htmlBody.indexOf(nudge.guideUrl) !== -1, 'HTML carries the shared guide link');
+    assert.ok(m.body.indexOf(nudge.phrase) !== -1, 'plaintext uses the shared phrase');
+  } finally {
+    delete global.STATIC_PAGES_BASE_URL_;
+  }
 }
 
 console.log('test_signup_email.js: all assertions passed');

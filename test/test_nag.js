@@ -441,4 +441,53 @@ function runNag(trackerRows) {
   assert.equal(res.n, 3 + 2);
 })();
 
+// ---------------------------------------------------------------------------
+// F3Go30-b8zp: one shared Add-to-Home-Screen nudge + guide link in every rendering.
+// ---------------------------------------------------------------------------
+(function() {
+  const buildHomeScreenNudge_ = require('../script/Utilities.js').buildHomeScreenNudge_;
+  assert.equal(typeof buildHomeScreenNudge_, 'function', 'Utilities.js exports buildHomeScreenNudge_');
+
+  // No static host configured: phrase only, no link.
+  const bare = buildHomeScreenNudge_();
+  assert.match(bare.phrase, /bookmark it or Add to Home Screen/);
+  assert.equal(bare.guideUrl, '');
+
+  const savedBase = global.STATIC_PAGES_BASE_URL_;
+  global.STATIC_PAGES_BASE_URL_ = 'https://static.example/';
+  const savedProps = global.PropertiesService;
+  global.PropertiesService = { getScriptProperties: function() { return { getProperty: function(k) { return k === 'WEBAPP_URL' ? 'https://webapp.example/exec' : null; } }; } };
+  try {
+    const nudge = buildHomeScreenNudge_();
+    assert.match(nudge.guideUrl, /^https:\/\/static\.example\/(sit|prod)\/how-it-works\.html#save-to-home-screen$/);
+    const opts = { teamName: 'Team Test', targetDateString: '05/08/2026', trackerUrl: 'https://t.example/x', funFact: '',
+      missing: [{ name: 'Anchor', who: '' }] };
+    [false, true].forEach(function(solo) {
+      const m = buildReminderEmailTemplate_(Object.assign({ solo: solo }, opts));
+      assert.ok(m.body.indexOf(nudge.guideUrl) !== -1, 'plain text carries guide link (solo=' + solo + ')');
+      assert.ok(m.body.indexOf(nudge.phrase) !== -1, 'plain text uses the shared phrase');
+    });
+    // Fallback HTML + template both carry the guide link.
+    const savedHtml = global.HtmlService;
+    global.HtmlService = undefined;
+    const fb = buildReminderEmailTemplate_(opts);
+    global.HtmlService = savedHtml;
+    assert.ok(fb.htmlBody.indexOf(nudge.guideUrl) !== -1, 'fallback HTML carries guide link');
+    let tplVars = null;
+    global.HtmlService = { createTemplateFromFile: function() { return { evaluate: function() { tplVars = this; return { getContent: function() { return ''; } }; } }; } };
+    buildReminderEmailTemplate_(opts);
+    global.HtmlService = savedHtml;
+    assert.equal(tplVars.homeScreenGuideUrl, nudge.guideUrl);
+    assert.equal(tplVars.homeScreenPhrase, nudge.phrase);
+    // Reminder template file uses the template variables, not its own hand-written steps.
+    const tpl = require('node:fs').readFileSync(require('node:path').join(__dirname, '../script/ReminderEmailTemplate.html'), 'utf8');
+    assert.ok(tpl.indexOf('homeScreenGuideUrl') !== -1 && tpl.indexOf('homeScreenPhrase') !== -1);
+    assert.doesNotMatch(tpl, /Add to Home Screen/);
+  } finally {
+    global.STATIC_PAGES_BASE_URL_ = savedBase;
+    if (savedBase === undefined) delete global.STATIC_PAGES_BASE_URL_;
+    global.PropertiesService = savedProps;
+  }
+})();
+
 console.log('test_nag.js: PASS');

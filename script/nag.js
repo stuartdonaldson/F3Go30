@@ -7,7 +7,7 @@
  */
 
 var gasRequire_ = (typeof require === 'function') ? require('./GasRequire.js').gasRequire_ : globalThis.gasRequire_;
-var nagUtilitiesModule_ = gasRequire_('./Utilities.js', ['sendConfiguredEmail_', 'openAppConfigSheet_', 'readEmailDeliveryPolicyFromSheet_', 'buildEmailRecipientList_', 'sanitizeEmailDisplayName_', 'resolveWebAppBaseUrl_', 'buildStaticCheckinUrl_']);
+var nagUtilitiesModule_ = gasRequire_('./Utilities.js', ['sendConfiguredEmail_', 'openAppConfigSheet_', 'readEmailDeliveryPolicyFromSheet_', 'buildEmailRecipientList_', 'sanitizeEmailDisplayName_', 'resolveWebAppBaseUrl_', 'buildStaticCheckinUrl_', 'buildHomeScreenNudge_']);
 
 var sendConfiguredEmail_ = nagUtilitiesModule_.sendConfiguredEmail_;
 var openAppConfigSheet_ = nagUtilitiesModule_.openAppConfigSheet_;
@@ -16,6 +16,7 @@ var buildEmailRecipientList_ = nagUtilitiesModule_.buildEmailRecipientList_;
 var sanitizeEmailDisplayName_ = nagUtilitiesModule_.sanitizeEmailDisplayName_;
 var resolveWebAppBaseUrl_ = nagUtilitiesModule_.resolveWebAppBaseUrl_;
 var buildStaticCheckinUrl_ = nagUtilitiesModule_.buildStaticCheckinUrl_;
+var buildHomeScreenNudge_ = nagUtilitiesModule_.buildHomeScreenNudge_;
 var nagResponseUtilsModule_ = gasRequire_('./response_utils.js', ['getResponseEmailValue_', 'getResponseValue_', 'getOptionalResponseValue_', 'resolveResponseColumns']);
 var getResponseEmailValue_ = nagResponseUtilsModule_.getResponseEmailValue_;
 var getResponseValue_nag_ = nagResponseUtilsModule_.getResponseValue_;
@@ -133,10 +134,12 @@ function renderReminderEmailHtmlFallback_(options) {
     return '<li><strong>' + escapeHtmlForEmail_(member.name) + '</strong>' + goal + '</li>';
   }).join('');
   var checkinUrl = buildNagCheckinUrl_();
+  var homeScreen = buildHomeScreenNudge_();
   var trackerUrl = escapeHtmlForEmail_(options.trackerUrl);
 
   var ctaBlock = checkinUrl
-    ? ('<p>The quickest way to log your Daily Challenge is the Go30 check-in page. Enter your F3 name once, then bookmark it (or Add to Home Screen) &mdash; it will remember you, so you never have to type your name again.</p>'
+    ? ('<p>The quickest way to log your Daily Challenge is the Go30 check-in page. Enter your F3 name once, then ' + homeScreen.phrase + ' &mdash; it will remember you, so you never have to type your name again.'
+        + (homeScreen.guideHtml ? (' ' + homeScreen.guideHtml + '.') : '') + '</p>'
         + '<p><a href="' + escapeHtmlForEmail_(checkinUrl) + '">Open check-in &amp; dashboard</a></p>'
         + '<p style="font-size:13px;color:#555;">Prefer the older sheet interface? You can still <a href="' + trackerUrl + '">open the Tracker sheet</a> directly.</p>')
     : ('<p><a href="' + trackerUrl + '">Open the tracker</a></p>');
@@ -171,6 +174,9 @@ function renderReminderEmailHtml_(options) {
   template.targetDateString = options.targetDateString;
   template.trackerUrl = options.trackerUrl;
   template.checkinUrl = buildNagCheckinUrl_();
+  var homeScreen = buildHomeScreenNudge_();
+  template.homeScreenPhrase = homeScreen.phrase;
+  template.homeScreenGuideUrl = homeScreen.guideUrl;
   template.funFact = options.funFact;
   template.missing = options.missing || [];
   template.appVersion = typeof APP_VERSION !== 'undefined' ? APP_VERSION : '';
@@ -204,9 +210,13 @@ function buildReminderEmailTemplate_(options) {
   var plainCheckinUrl = buildNagCheckinUrl_();
   if (plainCheckinUrl) {
     bodyLines.push('The quickest way to log your Daily Challenge is the Go30 check-in page. Enter your');
-    bodyLines.push('F3 name once, then bookmark it (or Add to Home Screen) - it will remember you, so');
+    bodyLines.push('F3 name once, then ' + buildHomeScreenNudge_().phrase + ' - it will remember you, so');
     bodyLines.push('you never have to type your name again:');
     bodyLines.push(plainCheckinUrl);
+    if (buildHomeScreenNudge_().guideText) {
+      bodyLines.push('');
+      bodyLines.push(buildHomeScreenNudge_().guideText);
+    }
     bodyLines.push('');
     bodyLines.push('Prefer the older sheet interface? You can still open the Tracker sheet directly:');
     bodyLines.push(options.trackerUrl);

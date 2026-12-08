@@ -2,10 +2,11 @@
  * Build signup reuse email using SignupReuseEmailTemplate
  */
 var gasRequire_ = (typeof require === 'function') ? require('./GasRequire.js').gasRequire_ : globalThis.gasRequire_;
-var signupEmailUtilitiesModule_ = gasRequire_('./Utilities.js', ['resolveWebAppBaseUrl_', 'buildStaticCheckinUrl_', 'buildStaticSignupUrl_']);
+var signupEmailUtilitiesModule_ = gasRequire_('./Utilities.js', ['resolveWebAppBaseUrl_', 'buildStaticCheckinUrl_', 'buildStaticSignupUrl_', 'buildHomeScreenNudge_']);
 var resolveWebAppBaseUrl_ = signupEmailUtilitiesModule_.resolveWebAppBaseUrl_;
 var buildStaticCheckinUrl_ = signupEmailUtilitiesModule_.buildStaticCheckinUrl_;
 var buildStaticSignupUrl_ = signupEmailUtilitiesModule_.buildStaticSignupUrl_;
+var buildHomeScreenNudge_ = signupEmailUtilitiesModule_.buildHomeScreenNudge_;
 
 function resolveSignupEmailMode_(options) {
   if (options && options.mode) return options.mode;
@@ -62,14 +63,14 @@ function buildSignupEmailCopy_(options) {
 var CHECKIN_EMAIL_COPY_ = {
   checkinHeading: 'Record your daily scores',
   checkinIntro: 'The Go30 check-in page is where you report your Daily Challenge each day of your ' +
-    'Go30 month — tap I Hit it! or Missed it. This is your own personal link: bookmark it (or Add ' +
-    'to Home Screen) and it will remember you, so you never have to type your name and email again.',
+    'Go30 month — tap I Hit it! or Missed it. This is your own personal link: {HOME_SCREEN} and it ' +
+    'will remember you, so you never have to type your name and email again.',
   checkinLabel: 'Open my check-in page',
   // F3Go30-1f75: the same email goes out for a next-month registration, where the page is
   // already theirs but has nothing to record yet. Said once, plainly, rather than branching the
   // whole email on which month was chosen.
   notYetNote: "If you signed up for a month that hasn't started yet, the link works now — it just " +
-    "won't have anything to record until that month begins. Bookmark it either way.",
+    "won't have anything to record until that month begins. Either way, {HOME_SCREEN}.",
   dashboardNote: "After you check in, tap Continue to Dashboard to see your current streak, best " +
     "30-day streak, 7-day rolling average, your month-progress ring, your team's tile, and the " +
     'full PAX board. Tap the trophy (🏆) to log bonus points.',
@@ -81,6 +82,22 @@ var CHECKIN_EMAIL_COPY_ = {
     'it — the check-in page does everything — but it’s here if you want it:',
   trackerLabel: 'Open the Tracker sheet'
 };
+
+/**
+ * CHECKIN_EMAIL_COPY_ with the shared Add-to-Home-Screen nudge (Utilities.js buildHomeScreenNudge_,
+ * F3Go30-b8zp) filled in at render time — the phrase and guide URL depend on the deployment, so
+ * they cannot be baked into the static copy at load. Adds guideText/guideHtml ('' when no link).
+ */
+function resolveCheckinEmailCopy_() {
+  var nudge = buildHomeScreenNudge_ ? buildHomeScreenNudge_() : { phrase: 'bookmark it or Add to Home Screen', guideText: '', guideHtml: '' };
+  var resolved = {};
+  Object.keys(CHECKIN_EMAIL_COPY_).forEach(function(key) {
+    resolved[key] = String(CHECKIN_EMAIL_COPY_[key]).split('{HOME_SCREEN}').join(nudge.phrase);
+  });
+  resolved.guideText = nudge.guideText;
+  resolved.guideHtml = nudge.guideHtml;
+  return resolved;
+}
 
 // Both links open the static front end (GitHub Pages) wrapping this webapp as its API backend
 // (buildStaticCheckinUrl_ / buildStaticSignupUrl_, Utilities.js — ADR-018 §7), falling back to
@@ -115,7 +132,7 @@ function renderSignupReuseEmailHtml_(options) {
   var copy = buildSignupEmailCopy_(options);
   var webAppBaseUrl = resolveWebAppBaseUrl_ ? resolveWebAppBaseUrl_() : '';
   var links = buildCheckinEmailLinks_(webAppBaseUrl, options.checkinSessionGuid);
-  var c = CHECKIN_EMAIL_COPY_;
+  var c = resolveCheckinEmailCopy_();
 
   if (typeof HtmlService === 'undefined' || !HtmlService.createTemplateFromFile) {
     var lines = [];
@@ -129,7 +146,7 @@ function renderSignupReuseEmailHtml_(options) {
     // Primary CTA: personal, bookmarkable check-in link.
     if (links.checkinUrl) {
       lines.push('<h2>' + c.checkinHeading + '</h2>');
-      lines.push('<p>' + c.checkinIntro + '</p>');
+      lines.push('<p>' + c.checkinIntro + (c.guideHtml ? (' ' + c.guideHtml + '.') : '') + '</p>');
       lines.push('<p><a href="' + links.checkinUrl + '">' + c.checkinLabel + '</a></p>');
       lines.push('<p>' + c.notYetNote + '</p>');
       lines.push('<p>' + c.dashboardNote + '</p>');
@@ -183,13 +200,14 @@ function buildSignupReuseEmailTemplate_(options) {
   }
   var webAppBaseUrl = resolveWebAppBaseUrl_ ? resolveWebAppBaseUrl_() : '';
   var links = buildCheckinEmailLinks_(webAppBaseUrl, options.checkinSessionGuid);
-  var c = CHECKIN_EMAIL_COPY_;
+  var c = resolveCheckinEmailCopy_();
 
   // Primary CTA first: personal, bookmarkable check-in link.
   if (links.checkinUrl) {
     bodyLines.push('');
     bodyLines.push(c.checkinHeading.toUpperCase());
     bodyLines.push(c.checkinIntro);
+    if (c.guideText) bodyLines.push(c.guideText);
     bodyLines.push(links.checkinUrl);
     bodyLines.push('');
     bodyLines.push(c.notYetNote);
@@ -223,6 +241,7 @@ if (typeof module !== 'undefined' && module.exports) {
     buildSignupEmailCopy_: buildSignupEmailCopy_,
     buildCheckinEmailLinks_: buildCheckinEmailLinks_,
     resolveCheckinLinks_: resolveCheckinLinks_,
-    CHECKIN_EMAIL_COPY_: CHECKIN_EMAIL_COPY_
+    CHECKIN_EMAIL_COPY_: CHECKIN_EMAIL_COPY_,
+    resolveCheckinEmailCopy_: resolveCheckinEmailCopy_
   };
 }

@@ -467,6 +467,25 @@ function buildStaticCheckinUrl_(webAppBaseUrl, opts) {
 }
 
 /**
+ * The one source for "save Go30 to your phone" copy shared by the reminder email, the signup
+ * confirmation email and (by link) the static pages (F3Go30-b8zp). The tap-by-tap steps live in
+ * exactly one place: static-pages/src/how-it-works.html #save-to-home-screen. Everything else says
+ * `phrase` and links to `guideUrl`, so a menu-wording fix is made once. guideUrl is '' when the
+ * static host is unavailable (Node tests, unconfigured deployments) so callers omit the link.
+ * @returns {{phrase: string, guideUrl: string, guideText: string, guideHtml: string}}
+ */
+function buildHomeScreenNudge_() {
+  var staticBase = resolveStaticCheckinBaseUrl_();
+  var guideUrl = staticBase ? (staticBase + 'how-it-works.html#save-to-home-screen') : '';
+  return {
+    phrase: 'bookmark it or Add to Home Screen',
+    guideUrl: guideUrl,
+    guideText: guideUrl ? ('Step-by-step instructions for iPhone and Android: ' + guideUrl) : '',
+    guideHtml: guideUrl ? ('<a href="' + guideUrl + '">Step-by-step instructions for iPhone and Android</a>') : ''
+  };
+}
+
+/**
  * Signup counterpart to buildStaticCheckinUrl_ (ADR-018 §7) — same static front end
  * (static-pages/src/index.html), same GitHub Pages host resolved by
  * resolveStaticCheckinBaseUrl_ (signup is a step within that one page, not a second static
@@ -582,6 +601,7 @@ if (typeof module !== 'undefined' && module.exports) {
     sendConfiguredEmail_: sendConfiguredEmail_,
     resolveWebAppBaseUrl_: resolveWebAppBaseUrl_,
     resolveStaticCheckinBaseUrl_: resolveStaticCheckinBaseUrl_,
+    buildHomeScreenNudge_: buildHomeScreenNudge_,
     buildStaticCheckinUrl_: buildStaticCheckinUrl_,
     buildStaticSignupUrl_: buildStaticSignupUrl_,
     buildStaticRedirectUrl_: buildStaticRedirectUrl_,

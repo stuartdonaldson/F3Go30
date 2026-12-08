@@ -43,7 +43,7 @@
           </ul>
 
           <? if (checkinUrl) { ?>
-            <p style="margin:0 0 14px;">The quickest way to log your Daily Challenge is the Go30 check-in page. Enter your F3 name once, then bookmark it (or Add to Home Screen) &mdash; it will remember you, so you never have to type your name again.</p>
+            <p style="margin:0 0 14px;">The quickest way to log your Daily Challenge is the Go30 check-in page. Enter your F3 name once, then <?= homeScreenPhrase ?> &mdash; it will remember you, so you never have to type your name again.<? if (homeScreenGuideUrl) { ?> <a href="<?= homeScreenGuideUrl ?>" style="color:#0b5c86;">Step-by-step instructions for iPhone and Android</a>.<? } ?></p>
             <p style="margin:0 0 14px;">
               <a href="<?= checkinUrl ?>" style="display:inline-block;background:#2f5d50;color:#f8f4ea;text-decoration:none;font-weight:bold;padding:11px 20px;border-radius:8px;">Open check-in &amp; dashboard</a>
             </p>
