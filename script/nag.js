@@ -16,8 +16,14 @@ var buildEmailRecipientList_ = nagUtilitiesModule_.buildEmailRecipientList_;
 var sanitizeEmailDisplayName_ = nagUtilitiesModule_.sanitizeEmailDisplayName_;
 var resolveWebAppBaseUrl_ = nagUtilitiesModule_.resolveWebAppBaseUrl_;
 var buildStaticCheckinUrl_ = nagUtilitiesModule_.buildStaticCheckinUrl_;
-var nagResponseUtilsModule_ = gasRequire_('./response_utils.js', ['getResponseEmailValue_']);
+var nagResponseUtilsModule_ = gasRequire_('./response_utils.js', ['getResponseEmailValue_', 'getResponseValue_', 'getOptionalResponseValue_', 'resolveResponseColumns']);
 var getResponseEmailValue_ = nagResponseUtilsModule_.getResponseEmailValue_;
+var getResponseValue_nag_ = nagResponseUtilsModule_.getResponseValue_;
+var getOptionalResponseValue_nag_ = nagResponseUtilsModule_.getOptionalResponseValue_;
+var resolveResponseColumns_nag_ = nagResponseUtilsModule_.resolveResponseColumns;
+var nagTeamRosterModule_ = gasRequire_('./teamRoster.js', ['isSoloTeam_', 'SOLO_TEAM_LABEL_']);
+var isSoloTeam_nag_ = nagTeamRosterModule_.isSoloTeam_;
+var SOLO_TEAM_LABEL_nag_ = nagTeamRosterModule_.SOLO_TEAM_LABEL_;
 
 function setupDailyNagTrigger() {
   clearDailyNagTrigger();
@@ -113,15 +119,20 @@ function escapeHtmlForEmail_(value) {
     .replace(/'/g, '&#39;');
 }
 
+/** The one derivation of the check-in page URL for every reminder rendering ('' when no web app URL). */
+function buildNagCheckinUrl_() {
+  var webAppBaseUrl = resolveWebAppBaseUrl_ ? resolveWebAppBaseUrl_() : '';
+  return webAppBaseUrl
+    ? ((buildStaticCheckinUrl_ && buildStaticCheckinUrl_(webAppBaseUrl)) || (webAppBaseUrl + '?cmd=checkin'))
+    : '';
+}
+
 function renderReminderEmailHtmlFallback_(options) {
   var missingItems = (options.missing || []).map(function(member) {
     var goal = member.who ? (' - goal: ' + escapeHtmlForEmail_(member.who)) : '';
     return '<li><strong>' + escapeHtmlForEmail_(member.name) + '</strong>' + goal + '</li>';
   }).join('');
-  var nagWebAppBaseUrl = resolveWebAppBaseUrl_ ? resolveWebAppBaseUrl_() : '';
-  var checkinUrl = nagWebAppBaseUrl
-    ? ((buildStaticCheckinUrl_ && buildStaticCheckinUrl_(nagWebAppBaseUrl)) || (nagWebAppBaseUrl + '?cmd=checkin'))
-    : '';
+  var checkinUrl = buildNagCheckinUrl_();
   var trackerUrl = escapeHtmlForEmail_(options.trackerUrl);
 
   var ctaBlock = checkinUrl
@@ -134,12 +145,16 @@ function renderReminderEmailHtmlFallback_(options) {
     '<!DOCTYPE html>',
     '<html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5;">',
     options.funFact ? ('<p style="font-weight:bold;">' + escapeHtmlForEmail_(options.funFact) + '</p>') : '',
-    '<p>Men of ' + escapeHtmlForEmail_(options.teamName) + ',</p>',
-    '<p>This is a quick reminder that the following teammates have not yet checked in for ' + escapeHtmlForEmail_(options.targetDateString) + ':</p>',
+    options.solo
+      ? ('<p>Hi ' + escapeHtmlForEmail_(options.missing[0].name) + ',</p>')
+      : ('<p>Men of ' + escapeHtmlForEmail_(options.teamName) + ',</p>'),
+    options.solo
+      ? ('<p>This is a quick reminder that you have not yet checked in for ' + escapeHtmlForEmail_(options.targetDateString) + ':</p>')
+      : ('<p>This is a quick reminder that the following teammates have not yet checked in for ' + escapeHtmlForEmail_(options.targetDateString) + ':</p>'),
     '<ul>' + missingItems + '</ul>',
     ctaBlock,
     '<p>If you already checked in and your entry is not showing yet, just update it on the check-in page or in the tracker.</p>',
-    '<p>This reminder was sent only to teammates who explicitly opted in to nag emails.</p>',
+    '<p>' + (options.solo ? 'This reminder was sent to you because you opted in to nag emails.' : 'This reminder was sent only to teammates who explicitly opted in to nag emails.') + '</p>',
     '<p>Stay after it,<br>F3 Go30</p>',
     '</body></html>'
   ].join('');
@@ -150,14 +165,12 @@ function renderReminderEmailHtml_(options) {
     return renderReminderEmailHtmlFallback_(options);
   }
 
-  var webAppBaseUrl = resolveWebAppBaseUrl_ ? resolveWebAppBaseUrl_() : '';
   var template = HtmlService.createTemplateFromFile('ReminderEmailTemplate');
+  template.solo = !!options.solo;
   template.teamName = options.teamName;
   template.targetDateString = options.targetDateString;
   template.trackerUrl = options.trackerUrl;
-  template.checkinUrl = webAppBaseUrl
-    ? ((buildStaticCheckinUrl_ && buildStaticCheckinUrl_(webAppBaseUrl)) || (webAppBaseUrl + '?cmd=checkin'))
-    : '';
+  template.checkinUrl = buildNagCheckinUrl_();
   template.funFact = options.funFact;
   template.missing = options.missing || [];
   template.appVersion = typeof APP_VERSION !== 'undefined' ? APP_VERSION : '';
@@ -169,9 +182,15 @@ function buildReminderEmailTemplate_(options) {
   var bodyLines = [];
 
   if (options.funFact) bodyLines.push(options.funFact, '');
-  bodyLines.push('Men of ' + options.teamName + ',');
-  bodyLines.push('');
-  bodyLines.push('This is a quick reminder that the following teammates have not yet checked in for ' + options.targetDateString + ':');
+  if (options.solo) {
+    bodyLines.push('Hi ' + options.missing[0].name + ',');
+    bodyLines.push('');
+    bodyLines.push('This is a quick reminder that you have not yet checked in for ' + options.targetDateString + ':');
+  } else {
+    bodyLines.push('Men of ' + options.teamName + ',');
+    bodyLines.push('');
+    bodyLines.push('This is a quick reminder that the following teammates have not yet checked in for ' + options.targetDateString + ':');
+  }
   bodyLines.push('');
 
   options.missing.forEach(function(member) {
@@ -182,10 +201,7 @@ function buildReminderEmailTemplate_(options) {
 
   bodyLines.push('');
 
-  var webAppBaseUrl = resolveWebAppBaseUrl_ ? resolveWebAppBaseUrl_() : '';
-  var plainCheckinUrl = webAppBaseUrl
-    ? ((buildStaticCheckinUrl_ && buildStaticCheckinUrl_(webAppBaseUrl)) || (webAppBaseUrl + '?cmd=checkin'))
-    : '';
+  var plainCheckinUrl = buildNagCheckinUrl_();
   if (plainCheckinUrl) {
     bodyLines.push('The quickest way to log your Daily Challenge is the Go30 check-in page. Enter your');
     bodyLines.push('F3 name once, then bookmark it (or Add to Home Screen) - it will remember you, so');
@@ -202,7 +218,9 @@ function buildReminderEmailTemplate_(options) {
   bodyLines.push('');
   bodyLines.push('If you already checked in and your entry is not showing yet, just update it on the check-in page or in the tracker.');
   bodyLines.push('');
-  bodyLines.push('This reminder was sent only to teammates who explicitly opted in to nag emails.');
+  bodyLines.push(options.solo
+    ? 'This reminder was sent to you because you opted in to nag emails.'
+    : 'This reminder was sent only to teammates who explicitly opted in to nag emails.');
   bodyLines.push('');
   bodyLines.push('Stay after it,');
   bodyLines.push('F3 Go30');
@@ -306,14 +324,14 @@ function sendNagEmailForSpreadsheet_(ss, contextDate) {
     GasLogger.log('sendNagEmail.responsesEmpty', {});
     return 0;
   }
-  var responseColumns = resolveResponseColumns_(respData[0]);
+  var responseColumns = resolveResponseColumns_nag_(respData[0]);
   var responseHeaders = respData[0];
 
   // Build latest response map by F3 Name (scan from bottom)
   var latestByName = {};
   for (var r = respData.length - 1; r >= 1; r--) {
     var row = respData[r];
-    var name = String(getResponseValue_(row, responseColumns, 'F3_NAME') || '').trim();
+    var name = String(getResponseValue_nag_(row, responseColumns, 'F3_NAME') || '').trim();
     if (!name) continue;
     if (!(name in latestByName)) latestByName[name] = row;
   }
@@ -323,17 +341,19 @@ function sendNagEmailForSpreadsheet_(ss, contextDate) {
   for (var i = 0; i < nameTeam.length; i++) {
     var name = String(nameTeam[i][0] || '').trim();
     if (!name) continue;
-    var team = String(nameTeam[i][1] || '').trim() || '(Unassigned)';
+    var rawTeam = String(nameTeam[i][1] || '').trim();
+    // Solo (blank or SOLO label) PAX share no team: bucketed together only to be mailed one by one.
+    var team = isSoloTeam_nag_(rawTeam) ? SOLO_TEAM_LABEL_nag_ : rawTeam;
     var val = dayVals[i][0];
     var checked = (val === 1 || val === '1' || val === 0 || val === '0');
 
     var respRow = latestByName[name] || [];
     var email = getResponseEmailValue_(respRow, responseColumns, responseHeaders);
     var displayName = getNagDisplayNameFromResponse_(respRow, responseColumns, name);
-    var nagOpt = isYesLike_(getOptionalResponseValue_(respRow, responseColumns, 'NAG_EMAIL'));
-    var who = String(getResponseValue_(respRow, responseColumns, 'WHO') || '').trim();
+    var nagOpt = isYesLike_(getOptionalResponseValue_nag_(respRow, responseColumns, 'NAG_EMAIL'));
+    var who = String(getResponseValue_nag_(respRow, responseColumns, 'WHO') || '').trim();
 
-    if (!teams[team]) teams[team] = { members: [] };
+    if (!teams[team]) teams[team] = { members: [], solo: isSoloTeam_nag_(rawTeam) };
     teams[team].members.push({ name: displayName, email: email, who: who, nagOpt: nagOpt, checked: checked });
   }
 
@@ -345,6 +365,41 @@ function sendNagEmailForSpreadsheet_(ss, contextDate) {
     var group = teams[teamName];
     var missing = group.members.filter(function(m){ return !m.checked; });
     if (missing.length === 0) continue; // nobody missing, skip
+
+    if (group.solo) {
+      // F3Go30-0r48: each Solo PAX is reminded individually, naming only themselves.
+      var soloSent = 0;
+      missing.forEach(function(member) {
+        if (!member.nagOpt || !member.email) return;
+        if (!buildNagRecipientList_([member])) return;
+        var soloMessage = buildReminderEmailTemplate_({
+          solo: true,
+          teamName: teamName,
+          targetDateString: targetDateString,
+          trackerUrl: trackerUrl,
+          funFact: funFact,
+          missing: [member]
+        });
+        try {
+          sendConfiguredEmail_({
+            policy: deliveryPolicy,
+            recipients: [member],
+            subject: soloMessage.subject,
+            body: soloMessage.body,
+            htmlBody: soloMessage.htmlBody,
+            logLabel: 'sendNagEmail'
+          });
+          soloSent++;
+        } catch (e) {
+          GasLogger.log('sendNagEmail.sendFailed', { team: teamName, error: e.message });
+        }
+      });
+      if (soloSent > 0) {
+        sentSummary.push({ team: teamName, recipients: soloSent, missing: missing.length });
+        totalEmailsSent += soloSent;
+      }
+      continue;
+    }
 
     // Recipients are members who opted in and have an email
     var recipients = group.members.filter(function(m){ return m.nagOpt && m.email; });
@@ -386,6 +441,7 @@ if (typeof module !== 'undefined' && module.exports) {
     buildTrackerUrl_: buildTrackerUrl_,
     pickFunFactFromValues_: pickFunFactFromValues_,
     buildReminderEmailTemplate_: buildReminderEmailTemplate_,
+    buildNagCheckinUrl_: buildNagCheckinUrl_,
     sanitizeNagRecipientEmail_: sanitizeNagRecipientEmail_,
     sanitizeNagDisplayName_: sanitizeNagDisplayName_,
     buildNagRecipientList_: buildNagRecipientList_,

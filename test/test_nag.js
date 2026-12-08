@@ -289,4 +289,156 @@ assert.deepEqual(directSheet.getPair('Site Q'), { primary: 'Iron Pax', secondary
 assert.equal(directSheet.getValue('Missing Key'), null);
 assert.equal(directSheet.getPair('Missing Key'), null);
 
+// ---------------------------------------------------------------------------
+// F3Go30-0r48: SOLO (no team) and blank-team PAX are reminded individually, never as a group.
+// ---------------------------------------------------------------------------
+const { isSoloTeam_, SOLO_TEAM_LABEL_ } = require('../script/teamRoster.js');
+const { sendNagEmailForSpreadsheet_ } = require('../script/nag.js');
+
+// AC1: isSoloTeam_
+assert.equal(isSoloTeam_(''), true);
+assert.equal(isSoloTeam_('   '), true);
+assert.equal(isSoloTeam_(null), true);
+assert.equal(isSoloTeam_(SOLO_TEAM_LABEL_), true);
+assert.equal(isSoloTeam_('solo (No Team)'), true);
+assert.equal(isSoloTeam_('  SOLO(no   team) '), true);
+assert.equal(isSoloTeam_('Shield Lock'), false);
+assert.equal(isSoloTeam_('Solo Strength'), false);
+
+// AC2/3/5: individual message variant, all three renderings.
+(function() {
+  const m = buildReminderEmailTemplate_({
+    solo: true,
+    teamName: SOLO_TEAM_LABEL_,
+    targetDateString: '05/08/2026',
+    trackerUrl: 'https://docs.google.com/spreadsheets/d/mock/edit#gid=456',
+    funFact: '',
+    missing: [{ name: 'Anchor', who: 'Leader' }],
+  });
+  assert.doesNotMatch(m.body, /Men of/);
+  assert.match(m.body, /^Hi Anchor,/m);
+  assert.doesNotMatch(m.body, /teammates/);
+  assert.match(m.body, /you have not yet checked in for 05\/08\/2026/);
+  assert.doesNotMatch(m.body, /SOLO/);
+  assert.match(m.body, /sent to you because you opted in/);
+})();
+
+// Fallback HTML (no HtmlService) for the individual variant.
+(function() {
+  const saved = global.HtmlService;
+  global.HtmlService = undefined;
+  const m = buildReminderEmailTemplate_({
+    solo: true, teamName: SOLO_TEAM_LABEL_, targetDateString: '05/08/2026',
+    trackerUrl: 'https://t.example/x', funFact: '', missing: [{ name: 'Anchor', who: 'Leader' }],
+  });
+  global.HtmlService = saved;
+  assert.doesNotMatch(m.htmlBody, /Men of/);
+  assert.doesNotMatch(m.htmlBody, /teammates/);
+  assert.match(m.htmlBody, /Hi Anchor,/);
+})();
+
+// Real template file: the solo branch renders without team wording.
+(function() {
+  const fs = require('node:fs');
+  const tpl = fs.readFileSync(require('node:path').join(__dirname, '../script/ReminderEmailTemplate.html'), 'utf8');
+  assert.match(tpl, /<\? if \(solo\)/);
+})();
+
+// End-to-end through sendNagEmailForSpreadsheet_ with a mock tracker.
+function runNag(trackerRows) {
+  // trackerRows: [name, team, checkedVal, email, optIn, who]
+  const sent = [];
+  const savedMail = global.MailApp;
+  const savedUtil = global.Utilities;
+  const savedSA = global.SpreadsheetApp;
+  global.MailApp = { sendEmail: function(msg) { sent.push(msg); } };
+  global.maskRecipientListForLog_ = function(x) { return String(x).replace(/[^,]*@/g, '***@'); };
+  global.openConfigSheet = function() { return makeMockConfigSheet([['Email Test Mode', 'No', '']]); };
+  global.GasLogger = { log: function(l, d) { if (/sendFailed/.test(l)) console.log(l, d); }, run: function(n, fn) { return fn(); } };
+  global.Utilities = { formatDate: function(d) {
+    const p = function(n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getMonth() + 1) + '/' + p(d.getDate()) + '/' + d.getFullYear();
+  } };
+  const today = new Date(2026, 4, 9);
+  const header = ['Name', 'Team', '05/08/2026'];
+  const sheetFor = function(values) {
+    return {
+      getDataRange: function() { return { getValues: function() { return values; } }; },
+      getLastColumn: function() { return values[0] ? values[0].length : 0; },
+      getLastRow: function() { return values.length; },
+      getSheetId: function() { return 1; },
+      getRange: function(r, c, nr, nc) {
+        return { getValues: function() {
+          return values.slice(r - 1, r - 1 + nr).map(function(row) { return row.slice(c - 1, c - 1 + nc); });
+        } };
+      },
+    };
+  };
+  const trackerVals = [['x'], ['x'], header].concat(trackerRows.map(function(r) { return [r[0], r[1], r[2]]; }));
+  trackerVals[0] = ['', '', ''];
+  trackerVals[1] = ['', '', ''];
+  const respVals = [['Email Address', 'F3 Name', 'Are you currently participating in Go30?', 'Team', 'Other team name',
+      'WHO do you ultimately want to become?', 'WHAT is your Go30 Challenge?', 'HOW are you going to be successful this month?',
+      'Cell Phone Number', 'NAG Email?']]
+    .concat(trackerRows.map(function(r) { return [r[3], r[0], 'Yes', r[1], '', r[5] || '', '', '', '', r[4]]; }));
+  const ss = {
+    getId: function() { return 'ss1'; },
+    getUrl: function() { return 'https://docs.google.com/spreadsheets/d/mock/edit'; },
+    getSpreadsheetTimeZone: function() { return 'America/Los_Angeles'; },
+    getSheetByName: function(n) {
+      if (n === 'Tracker') return sheetFor(trackerVals);
+      if (n === 'Responses') return sheetFor(respVals);
+      return null;
+    },
+  };
+  try {
+    const n = sendNagEmailForSpreadsheet_(ss, today);
+    return { n: n, sent: sent };
+  } finally {
+    global.MailApp = savedMail; global.Utilities = savedUtil; global.SpreadsheetApp = savedSA;
+  }
+}
+
+(function() {
+  const rows = [
+    ['Alpha', 'SOLO (no team)', '', 'alpha@example.com', 'Yes', 'goal-alpha'],
+    ['Bravo', 'solo (No Team)', '', 'bravo@example.com', 'Yes', 'goal-bravo'],
+    ['Charlie', 'SOLO (no team)', 1, 'charlie@example.com', 'Yes', 'goal-charlie'],
+    ['Delta', '', '', 'delta@example.com', 'Yes', 'goal-delta'],
+    ['Echo', 'SOLO (no team)', '', 'echo@example.com', 'No', 'goal-echo'],
+    ['Foxtrot', 'Shield Lock', '', 'fox@example.com', 'Yes', 'goal-fox'],
+    ['Golf', 'Shield Lock', '', 'golf@example.com', 'Yes', 'goal-golf'],
+  ];
+  let res;
+  try { res = runNag(rows); } catch (e) { throw e; }
+  const byTo = {};
+  res.sent.forEach(function(m) { byTo[(m.to.match(/[\w.+]+@[\w.]+/g) || [m.to])[0]] = m; });
+  // Solo: Alpha, Bravo, Delta each get exactly one single-recipient email; Charlie (checked in)
+  // and Echo (not opted in) get none.
+  ['alpha@example.com', 'bravo@example.com', 'delta@example.com'].forEach(function(to) {
+    assert.ok(byTo[to], 'solo email to ' + to);
+  });
+  assert.ok(!byTo['charlie@example.com'] && !byTo['echo@example.com']);
+  const solos = ['Alpha', 'Bravo', 'Delta'];
+  solos.forEach(function(name) {
+    const m = byTo[name.toLowerCase() + '@example.com'];
+    assert.doesNotMatch(m.to, /,/);
+    assert.match(m.body, new RegExp('Hi ' + name + ','));
+    solos.concat(['Charlie', 'Echo']).filter(function(o) { return o !== name; }).forEach(function(o) {
+      assert.ok(m.body.indexOf(o) === -1, name + ' email must not name ' + o);
+      assert.ok(m.body.indexOf('goal-' + o.toLowerCase()) === -1);
+      assert.ok(m.htmlBody.indexOf(o) === -1);
+    });
+  });
+  // Non-solo team keeps its group email: one message to both members naming both.
+  const team = res.sent.find(function(m) { return /fox@example.com/.test(m.to); });
+  assert.ok(team);
+  assert.match(team.to, /golf@example.com/);
+  assert.match(team.body, /Men of Shield Lock,/);
+  assert.match(team.body, /Foxtrot/);
+  assert.match(team.body, /Golf/);
+  assert.equal(res.sent.length, 4);
+  assert.equal(res.n, 3 + 2);
+})();
+
 console.log('test_nag.js: PASS');

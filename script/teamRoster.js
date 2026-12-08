@@ -37,6 +37,15 @@ function teamMatchKey_(name) {
   return String(name == null ? '' : name).replace(/\s+/g, '').toLowerCase();
 }
 
+/**
+ * True when a PAX has no team: blank/whitespace (decision 2026-12-06) or any case/whitespace
+ * variant of SOLO_TEAM_LABEL_. The one Solo rule shared by nag reminders (F3Go30-0r48) and signup.
+ */
+function isSoloTeam_(name) {
+  var key = teamMatchKey_(name);
+  return key === '' || key === teamMatchKey_(SOLO_TEAM_LABEL_);
+}
+
 /** ListDB sentinel entries ("Goal Based*") are headings, not teams. */
 function isTeamSentinel_(name) {
   return /\*\s*$/.test(String(name || ''));
@@ -614,6 +623,7 @@ if (typeof module !== 'undefined' && module.exports) {
     SOLO_TEAM_LABEL_: SOLO_TEAM_LABEL_,
     TEAM_SUGGEST_WINDOW_DAYS_DEFAULT_: TEAM_SUGGEST_WINDOW_DAYS_DEFAULT_,
     teamMatchKey_: teamMatchKey_,
+    isSoloTeam_: isSoloTeam_,
     isTeamSentinel_: isTeamSentinel_,
     parseTeamDbRows_: parseTeamDbRows_,
     findTeamEntry_: findTeamEntry_,
