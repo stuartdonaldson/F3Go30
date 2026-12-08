@@ -57,7 +57,7 @@ conformance, or a waiver under `H5`, and it does so in the harness design's §9a
     Do not hand-roll a new copy of one of those: extend the helper. Per-test sheet/spreadsheet
     mocks stay local to their file — their shapes are genuinely different per test, which is why
     the helper deliberately does not offer a generic one.
-  - `tests/playwright/*.spec.js` (11 specs) — Playwright/Chromium; 10 cross a live boundary.
+  - `tests/playwright/*.spec.js` (10 specs) — Playwright/Chromium; 9 cross a live boundary.
   - `test/test_gas_logger_axiom.py` (1) — Python, queries the live Axiom service.
   - `test/test_axiom_store.py`, `test/test_activity_health.py` (2) — Python (`uv1` venv + `duckdb`),
     network-free; the local Axiom store and the `--health` report. Run directly; not in the node glob.
@@ -255,8 +255,8 @@ retiring a journey without deferring what it drove, now fails in the network-fre
 grades of live are recorded, and deliberately **not** split into separate tiers yet: the charter
 records the distinction so a later `test:prep`/auth-setup stage has something to act on.
 
-There are **13** journeys, of which **12** are tier members and one is a purpose exclusion;
-together they drain **35** of the registry's acceptance criteria and drive **16** state-modifying
+There are **12** journeys, of which **11** are tier members and one is a purpose exclusion;
+together they drain **34** of the registry's acceptance criteria and drive **15** state-modifying
 entry points.
 
 | Journey (spec) | Theme / failure domain | Entry points it is call-site for (`T17`) | AC ids drained | Why separate from each adjacent journey | Tier | Status |
@@ -269,8 +269,7 @@ entry points.
 | `scorecard-live-check` | Scorecard render (HIM Ladder + Top Teams) from a real multi-team roster payload | — | `scorecard renders-real-roster-shape` · `scorecard back-returns-to-origin` | Renders from cached dashboard state, so its failure domain is presentation against *real* roster shape, not an endpoint — it is the one journey that drives no state-modifying entry point at all | live (webapp) | built |
 | `announcement-splash-live-check` | Announcement splash: real CSS cascade in a real browser | `admin.setConfigValue` | `announce splash-renders-above-content` | The defect class is stylesheet source order — invisible to a synthetic DOM stand-in. Mutates a live Config row and restores it (§4) | live (webapp) | built |
 | `tracker-edit-trigger-live-check` | `onEdit` handler against a genuine human Sheets-UI edit | `handleTrackerEdit_` | `tracker edit-trigger-fires-on-human-edit` | `onEdit` never fires for API writes (ADR-013), so no other path can prove it | **live (authenticated Google browser session)** | built |
-| `copy-and-init` | `copyAndInit()` driven through the Apps Script editor: new month tracker, short URL, notification | `copyAndInit` | `tracker create-for-explicit-month` | Tracker creation is a destructive/lifecycle domain (`T22` risk order) and is driven from the GAS editor UI — the only journey that runs a menu entry point | **live (authenticated Google browser session)** | built |
-| `tracker-create-without-form-live-check` | Tracker creation through the admin route for a far-future month: no linked HC Form, blank HC columns, then cleanup | `admin.createTrackerForMonth` · `admin.cleanupTracker` | `tracker create-without-form` | `copy-and-init` runs the menu entry, which prompts for the month, so it cannot know which tracker it created; this drives the admin route for a known month and removes it afterwards (F3Go30-61ln.5) | live (webapp) | built |
+| `tracker-create-without-form-live-check` | Tracker creation through the admin route for a far-future month: no linked HC Form, blank HC columns, then cleanup | `admin.createTrackerForMonth` · `admin.cleanupTracker` | `tracker create-without-form` | The only journey that creates a tracker: it drives the admin route for a known far-future month and removes it afterwards, so it can assert the no-form shape of what it created (F3Go30-61ln.5). The `copyAndInit` menu wrapper has no journey (F3Go30-53lq) | live (webapp) | built |
 | `transport-resilience` | Transport failure handling with real `fetch`, real `AbortController`, real timers; failures injected by routing | — | `transport retries-lost-response` · `transport abort-on-timeout` | The **only** network-free spec. Deliberately cannot fail because SIT is having a bad minute — that is the failure mode it defends against | network-free | built |
 | `dashboard-hedged-read-live-check` | Hedged dashboard reads (first-wins, second-wins, deadline) with a real Apps Script response held or never delivered, real `fetch`/`AbortController`, real Chromium | — | `transport hedged-slow-attempt-wins` · `transport hedged-second-attempt-wins` · `transport hedged-deadline-surfaces-error` | The only journey that lets a REAL SIT response arrive late or never. `transport-resilience` is network-free by definition (synthetic bodies, fake clock) and must not depend on SIT; `static-checkin` is a cross-origin check-in journey with no read-latency fault. Reads only (`checkin.dashboard` is read-only exempt), so it drives no state-modifying entry point | live (webapp) | built |
 | `demo-screenshots` | Demo screenshot capture for `docs/Go30-Demo-Script.md` | — | — | **Not a tier member — a purpose exclusion.** It produces screenshots headed and asserts nothing a regression run needs (plan E3, following GActionSheet's `doc_export_wip` precedent). Stays runnable via `pnpm run demo:screenshots` | excluded | built |
@@ -302,7 +301,7 @@ drove, not about the store as a whole.
   record under test.
 - `static-signup` · `static-checkin` · `checkin-advanced-grid` ·
   `checkin-concurrency-live-check` · `scorecard-live-check` ·
-  `announcement-splash-live-check` · `tracker-edit-trigger-live-check` · `copy-and-init` ·
+  `announcement-splash-live-check` · `tracker-edit-trigger-live-check` ·
   `tracker-create-without-form-live-check` · `transport-resilience` · `dashboard-hedged-read-live-check` · `demo-screenshots` — **assert none**, explicitly. Each asserts only
   about the PAX, day, row or request it drove. The nearest thing the project has to a whole-store
   sweep is `smokeTestNamespace.js` over a provisioned namespace, which is a tool, not a journey.
@@ -320,8 +319,8 @@ make judgement calls auditable instead of prose: `ENTRY_POINT_CLASSES` (which of
 classes each entry belongs to) and `ENTRY_POINT_READ_ONLY_EXEMPT` (every route, render or menu
 item deliberately *not* registered, each with the reason it writes nothing).
 
-The registry holds **49** state-modifying entry points, of which **16** carry a charter-journey
-call-site today and **33** are explicitly enumerated as **deferred** (umbrella bead `F3Go30-y8j7`,
+The registry holds **49** state-modifying entry points, of which **15** carry a charter-journey
+call-site today and **34** are explicitly enumerated as **deferred** (umbrella bead `F3Go30-y8j7`,
 partitioned by call-site class into `.1`–`.4`; `.1` — the `cmd=checkin`/`cmd=signup` product
 entry points — closed all five of its entries). Each deferral opens with `[backlog]` (a real gap
 a bead converts) or `[permanent]` (driving it inside a suite run is destructive or meaningless —
@@ -340,15 +339,15 @@ numbers with `node test/contract/entryPointRegistry.js --counts`.
 | `cmd=admin` doPost actions | 25 | 4 | 21 | `script/WebApp.js` — mostly operator/test tooling; registered because it writes, deferred because it is not product surface. `createTrackerForMonth` and `cleanupTracker` are covered by `tracker-create-without-form-live-check` (F3Go30-61ln.5) |
 | `doGet` / `doPost` routes | 1 | 1 | 0 | `script/WebApp.js` — `doPost` is the single front door (secret gate + entry log); the four `doGet` routes render or read and are exempt |
 | Installable and simple triggers | 7 | 1 | 6 | `handleTrackerEdit_` covered; TeamDB edit (`handleTeamDbEdit_`), auto-generate, minus-one, nag and the two cleanup sweeps deferred |
-| Sheet menu items | 6 | 1 | 5 | `script/onOpen.js` — `copyAndInit` covered; the trigger-management items are permanent exemptions |
+| Sheet menu items | 6 | 0 | 6 | `script/onOpen.js` — none covered: `copyAndInit` is a `[backlog]` deferral (F3Go30-53lq; its GAS-editor spec was retired, F3Go30-4x33); the trigger-management items are permanent exemptions |
 
 **The covered set is now computed, not authored** (`F3Go30-emwk.9`). An entry point counts as
 covered exactly when some journey in §6 names it, and `assertDeferralIsComputed()` in
 `test/contract/journeyCharter.js` fails if the two sets differ in either direction. Running that
 join for the first time corrected one entry: `admin.createTrackerForMonth` was carried as covered
 by stage 3 on the strength of the charter's prose cell `copyAndInit / createTrackerForMonth`, but
-`copy-and-init.spec.js` drives the `copyAndInit` **menu** entry through the GAS editor and never
-the admin route, and no other spec calls it. It is now deferred with a reason and a bead, which is
+the since-retired `copy-and-init.spec.js` (F3Go30-4x33) drove the `copyAndInit` **menu** entry through the GAS editor and never
+the admin route, and no other spec called it. It is now deferred with a reason and a bead, which is
 why the covered/deferred split then read 9/34 rather than stage 3's 10/33. `F3Go30-61ln.5` later
 added a journey that drives the admin route (and `cleanupTracker`), so both are covered again.
 

@@ -41,7 +41,6 @@ const PURPOSE_EXCLUDED = {
  * stage to act on — not split into separate tiers yet. Specs in this set need an authenticated
  * Google *browser* session (the Apps Script editor or Sheets UI), not just the live webapp. */
 const LIVE_GRADE_BROWSER_SESSION = new Set([
-  'copy-and-init.spec.js',
   'tracker-edit-trigger-live-check.spec.js',
 ]);
 

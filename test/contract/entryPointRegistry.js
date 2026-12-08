@@ -342,7 +342,7 @@ const ENTRY_POINT_DEFERRED = {
   // trigger-class deferrals above.
   //
   // The other two were originally assumed drivable "from the same GAS-editor harness copy-and-
-  // init already uses" (copy-and-init.spec.js / gas-editor-helpers.js). On inspection that
+  // init already uses" (copy-and-init.spec.js / gas-editor-helpers.js, both since deleted, F3Go30-4x33). On inspection that
   // assumption is false: that harness only ever navigates to the Apps Script *editor*
   // (script.google.com/home/projects/{id}/edit) and never opens the bound spreadsheet itself.
   // Both functions call SpreadsheetApp.getUi().alert()/prompt(), which requires an active UI
@@ -365,6 +365,8 @@ const ENTRY_POINT_DEFERRED = {
     '[permanent] same shared-trigger-state objection — F3Go30-y8j7.4',
   clearAllTriggers:
     '[permanent] deletes every trigger in the project; running it would break every subsequent trigger-dependent behaviour on that deployment — F3Go30-y8j7.4',
+  copyAndInit:
+    '[backlog] menu wrapper (prompt + sidebar) over createTrackerSpreadsheet_, whose shared core is covered live by tracker-create-without-form-live-check.spec.js via admin.createTrackerForMonth; the retired GAS-editor spec could never answer NoticePrompt (no sidebar, so it returned null and canceled) and so never exercised creation; a real call-site needs the live-Sheets-UI pattern of tracker-edit-trigger-live-check.spec.js — F3Go30-53lq',
   invalidateCacheMenuAction:
     '[backlog] the menu twin of admin.invalidateAllCache, which pax-history-reload-live-check.spec.js does cover through the admin route; on inspection (F3Go30-y8j7.4) the assumed GAS-editor harness (copy-and-init.spec.js) never opens the bound spreadsheet, so it cannot satisfy this function\'s SpreadsheetApp.getUi() call — a real call-site needs the tracker-edit-trigger-live-check.spec.js live-Sheets-UI pattern instead. The full dialog/guard/HTTP wiring is now node-tested (test_onopen_invalidate_cache_menu.js) — F3Go30-y8j7.4',
   setContextDateMenuAction:

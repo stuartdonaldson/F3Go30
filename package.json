@@ -22,7 +22,7 @@
     "test:local": "pnpm test && node tools/test-outcome-run.js --outcomes test-results/outcomes-playwright.json --no-probe -- pnpm exec playwright test --project=no_live_session",
     "test:live": "node tools/test-outcome-run.js --outcomes test-results/outcomes-playwright.json --env sit -- pnpm exec playwright test --project=live && pnpm run test:gaslogger",
     "test:regression": "pnpm run test:local && pnpm run test:live",
-    "regression:sit:copy-and-init": "pnpm exec playwright test tests/playwright/copy-and-init.spec.js tests/playwright/tracker-edit-trigger-live-check.spec.js",
+    "regression:sit:browser-session": "pnpm exec playwright test tests/playwright/tracker-edit-trigger-live-check.spec.js",
     "auth": "node authenticate.js"
   },
   "dependencies": {

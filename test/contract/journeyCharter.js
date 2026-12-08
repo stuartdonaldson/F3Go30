@@ -202,20 +202,8 @@ const JOURNEY_CHARTER = {
     acIds: ['tracker create-without-form'],
     invariants: null,
     whySeparate:
-      '`copy-and-init` runs the menu entry, which prompts for the month, so it cannot know which tracker it created; this drives the admin route for a known month and removes it afterwards (F3Go30-61ln.5)',
+      'The only journey that creates a tracker: it drives the admin route for a known far-future month and removes it afterwards, so it can assert the no-form shape of what it created (F3Go30-61ln.5). The `copyAndInit` menu wrapper has no journey (F3Go30-53lq)',
     tier: TIER_LIVE_WEBAPP,
-    status: 'built',
-  },
-
-  'copy-and-init': {
-    theme:
-      '`copyAndInit()` driven through the Apps Script editor: new month tracker, short URL, notification',
-    entryPoints: ['copyAndInit'],
-    acIds: ['tracker create-for-explicit-month'],
-    invariants: null,
-    whySeparate:
-      'Tracker creation is a destructive/lifecycle domain (`T22` risk order) and is driven from the GAS editor UI — the only journey that runs a menu entry point',
-    tier: TIER_LIVE_BROWSER_SESSION,
     status: 'built',
   },
 

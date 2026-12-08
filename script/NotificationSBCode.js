@@ -19,8 +19,8 @@ function scriptProps_nsb_() {
 // NO-UI TOLERANCE (F3Go30-behq): SpreadsheetApp.getUi() throws "Cannot call
 // SpreadsheetApp.getUi() from this context" when copyAndInit_/reinitializeSheets are invoked
 // with no bound spreadsheet UI session attached -- e.g. via the Apps Script editor's Run
-// button/clasp run, which is how the live-check test (tests/playwright/copy-and-init.spec.js)
-// and plausibly a human operator outside the Sheet's own menu, drive them. NoticeLogInit
+// button/clasp run, which is how a human operator outside the Sheet's own menu
+// (or a clasp run) can drive them. NoticeLogInit
 // catches that and falls back to Logger.log/GasLogger.log instead of the sidebar; that also
 // flips noticeSidebarAvailable_ false so NoticePrompt() returns null immediately instead of
 // blocking up to 2 minutes for a sidebar response that can never arrive. The caller (e.g.
