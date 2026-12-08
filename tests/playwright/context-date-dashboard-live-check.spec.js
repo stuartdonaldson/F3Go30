@@ -60,17 +60,6 @@ function loadSettings() {
   return JSON.parse(fs.readFileSync(p, 'utf8'));
 }
 
-/** First of last calendar month, e.g. run on 2026-09-10 -> '2026-08-01'. SIT carries at least the
- * current and a handful of recent trackers (CLAUDE.md's copyTemplate/smoke-mode note), so last
- * month is expected to already have one — no createTrackerForMonth backfill needed for this spec. */
-function priorMonthFirstIso_() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth(); // 0-based; m-1 is last month, wraps to December via Date's own rollover
-  const prior = new Date(y, m - 1, 1);
-  return prior.getFullYear() + '-' + String(prior.getMonth() + 1).padStart(2, '0') + '-01';
-}
-
 function startStaticServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
@@ -90,8 +79,11 @@ test.describe('Dashboard contextDate override (client, live SIT)', () => {
   let staticOrigin;
   let server;
   let sessionGuid;
-  const contextDateIso = priorMonthFirstIso_();
-  const expectedMonthKey = contextDateIso.slice(0, 7);
+  // Chosen from SIT's own tracker data in beforeAll, never from the calendar: runAutoGenerate
+  // skips any month it missed, so "last calendar month has a tracker" is not a safe assumption
+  // (SIT had no 2026-11 tracker on 2026-12-07, and the server then falls back to an older one).
+  let contextDateIso;
+  let expectedMonthKey;
 
   test.beforeAll(async ({ request }) => {
     const settings = loadSettings();
@@ -102,7 +94,21 @@ test.describe('Dashboard contextDate override (client, live SIT)', () => {
     checkinUrl = `https://script.google.com/macros/s/${deploymentId}/exec`;
 
     sessionGuid = crypto.randomUUID();
-    await ensureFixturePaxIdentified_(request, checkinUrl, DEMO_PAX, sessionGuid);
+    const identify = await ensureFixturePaxIdentified_(request, checkinUrl, DEMO_PAX, sessionGuid);
+
+    // Latest tracker month strictly before the current one (availableMonths is sorted ascending).
+    const todayKey = new Date().toISOString().slice(0, 7);
+    const months = (identify.availableMonths || []).filter((m) => m.monthKey < todayKey);
+    if (!months.length) {
+      throw new Error(
+        'context-date-dashboard-live-check precondition: SIT has no tracker for any month before ' +
+        todayKey + ' (availableMonths=' + JSON.stringify((identify.availableMonths || []).map((m) => m.monthKey)) +
+        '). Create a prior-month tracker on SIT (createTrackerForMonth) to run this spec.'
+      );
+    }
+    const prior = months[months.length - 1];
+    contextDateIso = prior.startDateIso;
+    expectedMonthKey = prior.monthKey;
 
     server = await startStaticServer();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
@@ -149,6 +155,8 @@ test.describe('Dashboard contextDate override (client, live SIT)', () => {
     const payload = await dashboardResponse.json();
     expect(payload.ok).not.toBe(false);
     expect(payload.monthKey).toBe(expectedMonthKey);
+    // The bug-specific check: an ignored override resolves the real current month.
+    expect(payload.monthKey).not.toBe(new Date().toISOString().slice(0, 7));
 
     // UI-level confirmation: the same contextDate-resolved month is what the dashboard actually
     // shows once opened.

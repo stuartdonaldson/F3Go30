@@ -274,35 +274,30 @@ test.describe('Advanced calendar grid (client, live SIT)', () => {
     // F3Go30-y8j7.1 — checkin.clientTelemetry has no live call-site: handleClientTelemetryPost_'s
     // logic is node-tested (test_client_telemetry_log.js), but nothing proved the client actually
     // uploads a batch end to end, or that the server's id-based dedupe actually dedupes a real
-    // resend rather than just the in-memory Set the node test drives directly. Piggybacks on the
-    // flush that every successful callApi() round trip already triggers (F3Go30-jsrf) instead of
-    // a dedicated action, since that IS the real call-site a PAX's browser drives.
+    // resend rather than just the in-memory Set the node test drives directly. The flush is no
+    // longer piggybacked on every callApi() round trip (F3Go30-f1cr); the real triggers are page
+    // hide (sendBeacon) and reconnect. By now the page has made real callApi round trips (identify
+    // and earlier tests in this describe), so change-detection has queued at least one record.
+    // This test drives the hide trigger and writes nothing to the sheet.
     test('a client telemetry flush uploads a batch and the server dedupes an identical resend', async ({ page, request }) => {
-      let telemetryBody = null;
-      await page.route('**/exec?cmd=checkin*', async (route) => {
-        const body = JSON.parse(route.request().postData());
-        if (body.action === 'clientTelemetry' && !telemetryBody) telemetryBody = body;
-        await route.continue();
+      // Playwright reports postData() as null for a sendBeacon Blob body (verified live), so the
+      // beacon itself cannot be read back. Disable it on this page instance: flushClientTelemetryOnHide_
+      // then takes its documented fallback (flushClientTelemetryQueue_ via callApi), a plain fetch
+      // that is observable and acked. Arm waitForRequest (not page.route) before the trigger.
+      const telemetryReq = page.waitForRequest(
+        (r) => r.method() === 'POST' && (r.postData() || '').includes('"action":"clientTelemetry"'),
+        { timeout: 15000 }
+      );
+      await page.evaluate(() => {
+        navigator.sendBeacon = undefined;
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
       });
-
-      // Any real checkin round trip is enough to piggyback a flush — today's status is captured
-      // and restored exactly like the future-day probe above, so this test leaves no residue.
-      const todayCell = app.locator(`.cal-cell[data-date="${todayIso}"]`);
-      const originalClass = await todayCell.getAttribute('class');
-      const originalStatus = /st-(done|missed|pending|absent)/.exec(originalClass)[1];
-      test.skip(originalStatus === 'pending', 'today has no recorded value yet to safely round-trip');
-
-      await todayCell.click();
-      const probeBtn = originalStatus === 'missed' ? '#selYesBtn' : '#selNoBtn';
-      await app.locator(probeBtn).click();
-      await expect(app.locator(probeBtn)).toHaveClass(/current/);
-
-      const restoreBtn = { done: '#selYesBtn', missed: '#selNoBtn', absent: '#selFailBtn' }[originalStatus];
-      await app.locator(restoreBtn).click();
-      await expect(todayCell).toHaveClass(new RegExp('st-' + originalStatus));
-
-      await expect.poll(() => telemetryBody, { timeout: 15000 }).not.toBeNull();
-      await page.unroute('**/exec?cmd=checkin*');
+      const uploadReq = await telemetryReq;
+      const telemetryBody = JSON.parse(uploadReq.postData());
+      // Wait for the server to ack the original upload before resending: a resend that overtakes it
+      // arrives before the ids are stored and is (correctly) logged, not skipped.
+      await uploadReq.response();
       expect(Array.isArray(telemetryBody.records)).toBe(true);
       expect(telemetryBody.records.length).toBeGreaterThan(0);
 
