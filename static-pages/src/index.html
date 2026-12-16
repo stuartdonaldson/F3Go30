@@ -6264,6 +6264,46 @@
     bonus_sheet_full: 'This month’s Bonus Tracker is full — please contact your Q.',
   };
 
+  /** PROD hotfix 2.6.12 (F3Go30-5c2a.12): the read-back probe for a bonusAdd — does the server's
+   * bonus list for the entry's month now hold MORE entries with this exact type/date/message/link
+   * than the list the PAX was looking at when they tapped Save (`baseline`)? */
+  function bonusAddProbe_(payload, baseline) {
+    function same_(e) {
+      return e.type === payload.type && e.whenIso === payload.whenIso &&
+        String(e.message || '') === payload.message && String(e.link || '') === payload.link;
+    }
+    return {
+      action: 'bonusAdd',
+      probe: function() {
+        return callApi('bonusList', { f3Name: payload.f3Name, email: payload.email, dateISO: payload.whenIso });
+      },
+      landed: function(res) { return ((res && res.entries) || []).filter(same_).length > baseline; }
+    };
+  }
+
+  /** callApi(action, payload) with confirmation for a transport-failed bonusAdd (shares confirmWrite_
+   * with the check-in path). A bonusAdd is NEVER re-sent — a replay would append a duplicate row — so
+   * 'landed' resolves {ok:true, recovered:true}, anything else rejects the original error with
+   * err.confirmExtra for showApiError_. Every other action/failure passes through untouched. */
+  function saveBonusWithRecovery_(action, payload) {
+    return callApi(action, payload).catch(function(err) {
+      if (action !== 'bonusAdd' || !(err && err.isTransport)) throw err;
+      // The bonus list the PAX was looking at only describes the entry's own month when they match.
+      var sameMonth = String(state.bonusListContextIso || '').slice(0, 7) === String(payload.whenIso || '').slice(0, 7);
+      var baseline = sameMonth ? (state.bonusEntries || []).filter(function(e) {
+        return e.type === payload.type && e.whenIso === payload.whenIso &&
+          String(e.message || '') === payload.message && String(e.link || '') === payload.link;
+      }).length : 0;
+      setWriteConfirmNotice_(true);
+      return confirmWrite_(bonusAddProbe_(payload, baseline)).then(function(r) {
+        var extra = { confirmOutcome: r.outcome, confirmAttempts: r.attempts, confirmElapsedMs: r.elapsedMs };
+        if (r.outcome === 'landed') { captureClientError_('bonusAdd', err, extra); return { ok: true, recovered: true }; }
+        err.confirmExtra = extra;
+        throw err;
+      }).finally(function() { setWriteConfirmNotice_(false); });
+    });
+  }
+
   $('bonusSaveBtn').addEventListener('click', function() {
     var btn = this;
     var payload = {
@@ -6283,7 +6323,7 @@
       payload.original = state.bonusEditingOriginalSnapshot;
     }
     setButtonLoading_(btn, true, 'Saving…');
-    callApi(action, payload)
+    saveBonusWithRecovery_(action, payload)
       .then(function(res) {
         // Bonus totals are baked into the cached per-month dashboard payload (see state.board
         // above); a save here would otherwise leave the dashboard showing pre-edit bonus totals
@@ -6303,7 +6343,7 @@
           $('bonusFormError').textContent = msg;
           $('bonusFormError').classList.remove('hidden');
         } else {
-          showApiError_(action, err);
+          showApiError_(action, err, err && err.confirmExtra);
         }
       })
       .finally(function() {
