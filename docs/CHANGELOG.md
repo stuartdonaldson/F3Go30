@@ -26,7 +26,8 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
-_Nothing pending — everything below shipped in v2.6.10 (PROD)._
+- **Fixed: false "Couldn't reach the server" on sign-up save and bonus add** — when the connection drops after the work was done, the app now checks what the server holds, retries a sign-up save once safely (no duplicate confirmation email), and only says it couldn't confirm when it truly couldn't.
+- Diagnostics: failed-request telemetry now records the browser's own error and page state (no personal data).
 
 ---
 
