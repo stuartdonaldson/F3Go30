@@ -2875,6 +2875,11 @@
     // a server-reported error keeps the original copy and contact path untouched (AC6).
     var isTransport = !!(err && err.isTransport);
     $('apiErrorHeadline').textContent = isTransport ? 'Couldn’t reach the server.' : 'Something went wrong.';
+    // PROD hotfix 2.6.12: "nothing was lost" is only true when a read-back proved the write did not
+    // land. When the read-back itself could not answer (confirmOutcome 'unknown') say so honestly.
+    $('apiErrorNetworkGuidance').textContent = (isTransport && extra && extra.confirmOutcome === 'unknown')
+      ? 'We couldn’t confirm whether your change was saved. Check your connection, then look before trying again — it may already have gone through.'
+      : 'Check your internet connection and try again — nothing was lost.';
     $('apiErrorNetworkGuidance').classList.toggle('hidden', !isTransport);
     $('apiErrorServerGuidance').classList.toggle('hidden', isTransport);
 
@@ -4586,10 +4591,68 @@
     });
   }
 
+  /** PROD hotfix 2.6.12 (F3Go30-5c2a.11): the read-back probe for a signup save — does the server's
+   * PaxDB now hold what this save wrote? (cmd=signup identify reads PaxDB, which the save upserts.)
+   * A false "missing" (e.g. the server snapped the team spelling) only costs a safe same-id replay. */
+  function signupSaveProbe_(payload) {
+    function norm_(v) { return String(v == null ? '' : v).trim(); }
+    return {
+      action: 'save',
+      probe: function() {
+        return callApi('identify', { f3Name: payload.f3Name, email: payload.email }, 'signup');
+      },
+      landed: function(res) {
+        var d = res && res.matched && res.data;
+        if (!d) return false;
+        return ['who', 'what', 'how', 'phone', 'team'].every(function(k) { return norm_(d[k]) === norm_(payload[k]); }) &&
+          !!d.nag === !!payload.nag;
+      }
+    };
+  }
+
+  /** One save with transport-failure recovery. Mints ONE clientRequestId for the save and any replay
+   * (the server's replay cache returns the original result for a landed save, never a second
+   * confirmation email). On a transport failure: read back; 'unknown' -> reject (no blind retry);
+   * 'landed'/'missing' -> replay ONCE. Rejects carry err.confirmExtra for showApiError_. Resolves
+   * the server's result, or — landed proven but the replay also lost — a degraded {ok:true} result
+   * with no URLs. fallbackMonthLabel fills savedMonth in that degraded case. */
+  function saveSignupWithRecovery_(payload, fallbackMonthLabel) {
+    var body = Object.assign({}, payload, { clientRequestId: makeClientTelemetryId_() });
+    function send_() { return callApi('save', body, 'signup'); }
+    function extraOf_(r) { return { confirmOutcome: r.outcome, confirmAttempts: r.attempts, confirmElapsedMs: r.elapsedMs }; }
+    function reject_(err, outcome, r) {
+      err.confirmExtra = outcome === 'unknown' && !r ? { confirmOutcome: 'unknown' } : extraOf_(r);
+      if (outcome) err.confirmExtra.confirmOutcome = outcome;
+      throw err;
+    }
+    function degraded_() { return { ok: true, savedMonth: fallbackMonthLabel || '', trackerUrl: '', checkinUrl: '' }; }
+    return send_().catch(function(err) {
+      if (!(err && err.isTransport)) throw err;
+      setWriteConfirmNotice_(true);
+      return confirmWrite_(signupSaveProbe_(body)).then(function(r1) {
+        if (r1.outcome === 'unknown') reject_(err, 'unknown', r1);
+        return send_().then(function(res) {
+          captureClientError_('save', err, extraOf_(r1)); // recovered: still record the loss
+          return res;
+        }, function(err2) {
+          if (err2 && err2.isTransport) {
+            return confirmWrite_(signupSaveProbe_(body)).then(function(r2) {
+              if (r2.outcome === 'landed') { captureClientError_('save', err2, extraOf_(r2)); return degraded_(); }
+              reject_(err2, r2.outcome, r2);
+            });
+          }
+          if (err2 && err2.message === 'save_in_progress') reject_(err, 'unknown', r1);
+          if (r1.outcome === 'landed') { captureClientError_('save', err, extraOf_(r1)); return degraded_(); }
+          throw err2;
+        });
+      }).finally(function() { setWriteConfirmNotice_(false); });
+    });
+  }
+
   function performSignupSave_(triggerBtn) {
     hideApiError_();
     setButtonLoading_(triggerBtn, true, 'Saving…');
-    callApi('save', {
+    saveSignupWithRecovery_({
       f3Name: state.f3Name, email: state.email,
       targetMonth: signupState.targetMonth,
       // teamType is compat-only: a pre-ADR-023 server only writes the team when teamType is
@@ -4597,7 +4660,7 @@
       teamType: 'other', team: String(signupState.team || '').trim(),
       who: signupState.who, what: signupState.what, how: signupState.how,
       phone: signupState.phone, nag: signupState.nag,
-    }, 'signup').then(function(res) {
+    }, (signupState.months && signupState.months[signupState.targetMonth] && signupState.months[signupState.targetMonth].label) || '').then(function(res) {
       $('suSavedMonthLabel').textContent = res.savedMonth;
       $('suSavedEmailLabel').textContent = state.email;
       $('suSavedTrackerLink').href = res.trackerUrl || '#';
@@ -4639,7 +4702,7 @@
         if (state.calMonthKey === gatedMonthKey) loadCalMonth_(gatedMonthKey);
       }
     }).catch(function(err) {
-      showApiError_('save', err);
+      showApiError_('save', err, err && err.confirmExtra);
     }).finally(function() { setButtonLoading_(triggerBtn, false); });
   }
 

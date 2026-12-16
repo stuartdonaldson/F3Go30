@@ -518,6 +518,47 @@ function handleSignupIdentify_(templateSpreadsheet, payload) {
   };
 }
 
+// PROD hotfix 2.6.12 (F3Go30-5c2a.11): the save runs to completion (sheet writes + confirmation
+// email, 5-65s) before the response hop the client can lose. A client that lost the response
+// retries with the SAME clientRequestId; this short-lived cache returns the original result
+// instead of re-running the save, so a replay never sends a second confirmation email. Additive:
+// a request with no clientRequestId (an installed older client) bypasses it.
+var SIGNUP_SAVE_REPLAY_TTL_SECONDS_ = 600;
+var SIGNUP_SAVE_PENDING_TTL_SECONDS_ = 120;
+var SIGNUP_SAVE_REPLAY_KEY_PREFIX_ = 'signupSaveReplay:v1:';
+
+function withSignupSaveReplayCache_(payload, run) {
+  var id = payload && typeof payload.clientRequestId === 'string' ? payload.clientRequestId.slice(0, 64) : '';
+  if (!id) return run();
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+  if (!cache) return run();
+  var key = SIGNUP_SAVE_REPLAY_KEY_PREFIX_ + id;
+  var hit = null;
+  try { hit = cache.get(key); } catch (e) { hit = null; }
+  if (hit === 'pending') return { ok: false, error: 'save_in_progress' };
+  if (hit) {
+    try {
+      var replay = JSON.parse(hit);
+      GasLogger.log('signupWebapp.save.replayed', { clientRequestId: id });
+      return replay;
+    } catch (e) { /* unparseable entry: fall through and run the save */ }
+  }
+  try { cache.put(key, 'pending', SIGNUP_SAVE_PENDING_TTL_SECONDS_); } catch (e) { /* best-effort */ }
+  var result;
+  try {
+    result = run();
+  } catch (err) {
+    try { cache.remove(key); } catch (e) { /* best-effort */ }
+    throw err;
+  }
+  try {
+    if (result && result.ok) cache.put(key, JSON.stringify(result), SIGNUP_SAVE_REPLAY_TTL_SECONDS_);
+    else cache.remove(key);
+  } catch (e) { /* best-effort: costs one re-run at most */ }
+  return result;
+}
+
 /**
  * cmd=signup save action: writes the signup to the chosen target month's Responses sheet
  * (update in place if a match exists there, else a new row), then ensures a Tracker row exists
@@ -802,6 +843,7 @@ function handleSignupFeedback_(templateSpreadsheet, payload) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    withSignupSaveReplayCache_,
     buildSignupIdentifyTeamFields_,
     findSignupMatch_,
     findSignupMatchByF3NameOnly_,
