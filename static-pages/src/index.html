@@ -1493,9 +1493,41 @@
    * does NOT self-abort at timeoutMs; instead hedge.abort(asTimeout) is filled in so the caller,
    * which owns the clock, can abort it (asTimeout marks the abort as the deadline's, for
    * abortedAtTimeout). The one fetch primitive either way. */
+  // PROD hotfix 2.6.12 (F3Go30-5c2a.13): additive diagnostics for a below-HTTP failure — what the
+  // browser actually said, and what state the page was in. Everything is small and PII-free; each
+  // read is guarded so an older browser just omits it. pageHiddenMs_ totals time spent hidden so an
+  // attempt can report how much of its life the page was backgrounded (iOS suspends fetches then).
+  var pageHiddenMs_ = 0;
+  var pageHiddenSince_ = null;
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'hidden') { if (pageHiddenSince_ === null) pageHiddenSince_ = Date.now(); }
+      else if (pageHiddenSince_ !== null) { pageHiddenMs_ += Date.now() - pageHiddenSince_; pageHiddenSince_ = null; }
+    });
+  }
+  function pageHiddenNowMs_() { return pageHiddenMs_ + (pageHiddenSince_ !== null ? Date.now() - pageHiddenSince_ : 0); }
+  function pageVisibility_() { return (typeof document !== 'undefined' && document.visibilityState) || ''; }
+  function attemptEnvAtFailure_(err, sendEnv) {
+    var ctx = {};
+    try {
+      ctx.fetchErrName = String((err && err.name) || '').slice(0, 40);
+      ctx.fetchErrMsg = String((err && err.message) || '').slice(0, 120);
+      ctx.visAtSend = sendEnv.vis;
+      ctx.visAtFail = pageVisibility_();
+      ctx.hiddenMs = pageHiddenNowMs_() - sendEnv.hidden;
+      var c = typeof navigator !== 'undefined' && navigator.connection;
+      ctx.conn = c ? [c.effectiveType, c.type].filter(Boolean).join('/') : '';
+      var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        (typeof navigator !== 'undefined' && navigator.standalone === true);
+      ctx.display = standalone ? 'standalone' : 'browser';
+    } catch (e) { /* diagnostics must never alter the failure path */ }
+    return ctx;
+  }
+
   function fetchAttempt_(url, bodyJson, timeoutMs, hedge) {
     var controller = new AbortController();
     var startedAt = Date.now();
+    var sendEnv = { vis: pageVisibility_(), hidden: pageHiddenNowMs_() };
     var abortedByTimeout = false;
     function abort_(asTimeout) { if (asTimeout) abortedByTimeout = true; controller.abort(); }
     var timeoutId = null;
@@ -1509,9 +1541,9 @@
     }).then(function(res) {
       if (timeoutId !== null) clearTimeout(timeoutId);
       return res;
-    }, function() {
+    }, function(fetchErr) {
       if (timeoutId !== null) clearTimeout(timeoutId);
-      throw makeTransportError_({ abortedAtTimeout: abortedByTimeout, elapsedMs: Date.now() - startedAt });
+      throw makeTransportError_({ abortedAtTimeout: abortedByTimeout, elapsedMs: Date.now() - startedAt, ctx: attemptEnvAtFailure_(fetchErr, sendEnv) });
     });
   }
 
@@ -1559,7 +1591,12 @@
         mode: ctx && ctx.lostResponse ? ctx.lostResponse : (err && err.abortedAtTimeout ? 'timeout' : 'network'),
         httpStatus: ctx && typeof ctx.httpStatus === 'number' ? ctx.httpStatus : null,
         attempt: attempt,
-        elapsedMs: (err && typeof err.elapsedMs === 'number') ? err.elapsedMs : null
+        elapsedMs: (err && typeof err.elapsedMs === 'number') ? err.elapsedMs : null,
+        // 2.6.12 (5c2a.13): raw fetch error + page environment, when fetchAttempt_ captured them.
+        fetchErrName: (ctx && ctx.fetchErrName) || '', fetchErrMsg: (ctx && ctx.fetchErrMsg) || '',
+        visAtSend: (ctx && ctx.visAtSend) || '', visAtFail: (ctx && ctx.visAtFail) || '',
+        hiddenMs: ctx && typeof ctx.hiddenMs === 'number' ? ctx.hiddenMs : null,
+        conn: (ctx && ctx.conn) || '', display: (ctx && ctx.display) || ''
       }
     });
   }
