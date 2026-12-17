@@ -72,6 +72,37 @@ describe('withSignupSaveReplayCache_', function() {
     assert.equal(outer.ok, true);
   });
 
+  it('a reused id with a DIFFERENT request never gets the cached result (no identityToken leak)', function() {
+    let runs = 0;
+    const a = { clientRequestId: 'req-fp', f3Name: 'Foley', email: 'f@example.test', who: 'w' };
+    const b = { clientRequestId: 'req-fp', f3Name: 'Other', email: 'o@example.test', who: 'w' };
+    withSignupSaveReplayCache_(a, function() { runs++; return { ok: true, identityToken: 'secret-a' }; });
+    const rb = withSignupSaveReplayCache_(b, function() { runs++; return { ok: true, identityToken: 'secret-b' }; });
+    assert.equal(runs, 2);
+    assert.equal(rb.identityToken, 'secret-b');
+    // the original entry is untouched: a's own replay still gets a's result without re-running
+    const ra = withSignupSaveReplayCache_(Object.assign({}, a), function() { runs++; return { ok: true, identityToken: 'x' }; });
+    assert.equal(runs, 2);
+    assert.equal(ra.identityToken, 'secret-a');
+  });
+
+  it('a reused id with a different payload is not told save_in_progress', function() {
+    let inner;
+    withSignupSaveReplayCache_({ clientRequestId: 'req-fp2', email: 'a@x', who: 'one' }, function() {
+      inner = withSignupSaveReplayCache_({ clientRequestId: 'req-fp2', email: 'a@x', who: 'two' }, function() { return { ok: true, n: 2 }; });
+      return { ok: true, n: 1 };
+    });
+    assert.deepEqual(inner, { ok: true, n: 2 });
+  });
+
+  it('the replay matches on save fields only: piggybacked telemetry and email case do not matter', function() {
+    let runs = 0;
+    const run = function() { runs++; return { ok: true }; };
+    withSignupSaveReplayCache_({ clientRequestId: 'req-fp3', email: 'F@Example.test', telemetry: { records: [1] } }, run);
+    withSignupSaveReplayCache_({ clientRequestId: 'req-fp3', email: 'f@example.test' }, run);
+    assert.equal(runs, 1);
+  });
+
   it('a cache outage degrades to running the save', function() {
     const saved = global.CacheService;
     global.CacheService = { getScriptCache: function() { throw new Error('cache down'); } };

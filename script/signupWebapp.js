@@ -522,10 +522,23 @@ function handleSignupIdentify_(templateSpreadsheet, payload) {
 // email, 5-65s) before the response hop the client can lose. A client that lost the response
 // retries with the SAME clientRequestId; this short-lived cache returns the original result
 // instead of re-running the save, so a replay never sends a second confirmation email. Additive:
-// a request with no clientRequestId (an installed older client) bypasses it.
+// a request with no clientRequestId bypasses it. (Installed clients since F3Go30-ga01 mint a FRESH
+// id on every callApi, so for them each save is simply a cache miss.)
+// The entry is bound to a fingerprint of the save request: the cached result carries the PAX's
+// identityToken, so a request reusing an id with a different save never receives it (nor a
+// save_in_progress) — it runs as an ordinary save and leaves the original entry alone.
 var SIGNUP_SAVE_REPLAY_TTL_SECONDS_ = 600;
 var SIGNUP_SAVE_PENDING_TTL_SECONDS_ = 120;
-var SIGNUP_SAVE_REPLAY_KEY_PREFIX_ = 'signupSaveReplay:v1:';
+var SIGNUP_SAVE_REPLAY_KEY_PREFIX_ = 'signupSaveReplay:v2:';
+
+function signupSaveFingerprint_(payload) {
+  function s_(v) { return v == null ? '' : String(v).trim(); }
+  return JSON.stringify([
+    s_(payload.ns), s_(payload.f3Name), s_(payload.email).toLowerCase(), s_(payload.targetMonth),
+    s_(payload.targetSheetId), s_(payload.contextDate), s_(payload.team), s_(payload.who),
+    s_(payload.what), s_(payload.how), s_(payload.phone), !!payload.nag
+  ]);
+}
 
 function withSignupSaveReplayCache_(payload, run) {
   var id = payload && typeof payload.clientRequestId === 'string' ? payload.clientRequestId.slice(0, 64) : '';
@@ -534,17 +547,23 @@ function withSignupSaveReplayCache_(payload, run) {
   try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
   if (!cache) return run();
   var key = SIGNUP_SAVE_REPLAY_KEY_PREFIX_ + id;
+  var fp = signupSaveFingerprint_(payload);
   var hit = null;
   try { hit = cache.get(key); } catch (e) { hit = null; }
-  if (hit === 'pending') return { ok: false, error: 'save_in_progress' };
   if (hit) {
-    try {
-      var replay = JSON.parse(hit);
+    var entry = null;
+    try { entry = JSON.parse(hit); } catch (e) { entry = null; /* unparseable: treat as a miss */ }
+    if (entry && entry.fp !== fp) {
+      GasLogger.log('signupWebapp.save.replayMismatch', { clientRequestId: id });
+      return run(); // someone else's entry: never answer from it, never overwrite it
+    }
+    if (entry && entry.pending) return { ok: false, error: 'save_in_progress' };
+    if (entry && entry.result) {
       GasLogger.log('signupWebapp.save.replayed', { clientRequestId: id });
-      return replay;
-    } catch (e) { /* unparseable entry: fall through and run the save */ }
+      return entry.result;
+    }
   }
-  try { cache.put(key, 'pending', SIGNUP_SAVE_PENDING_TTL_SECONDS_); } catch (e) { /* best-effort */ }
+  try { cache.put(key, JSON.stringify({ fp: fp, pending: true }), SIGNUP_SAVE_PENDING_TTL_SECONDS_); } catch (e) { /* best-effort */ }
   var result;
   try {
     result = run();
@@ -553,7 +572,7 @@ function withSignupSaveReplayCache_(payload, run) {
     throw err;
   }
   try {
-    if (result && result.ok) cache.put(key, JSON.stringify(result), SIGNUP_SAVE_REPLAY_TTL_SECONDS_);
+    if (result && result.ok) cache.put(key, JSON.stringify({ fp: fp, result: result }), SIGNUP_SAVE_REPLAY_TTL_SECONDS_);
     else cache.remove(key);
   } catch (e) { /* best-effort: costs one re-run at most */ }
   return result;
