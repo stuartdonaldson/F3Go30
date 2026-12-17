@@ -4652,10 +4652,21 @@
    * confirmation email). On a transport failure: read back; 'unknown' -> reject (no blind retry);
    * 'landed'/'missing' -> replay ONCE. Rejects carry err.confirmExtra for showApiError_. Resolves
    * the server's result, or — landed proven but the replay also lost — a degraded {ok:true} result
-   * with no URLs. fallbackMonthLabel fills savedMonth in that degraded case. */
+   * with no URLs. fallbackMonthLabel fills savedMonth in that degraded case.
+   * A replay answered save_in_progress means the ORIGINAL is still running on the server (the
+   * 20-65s save tail outlasts the 25s write timeout): re-ask with the same id every
+   * IN_PROGRESS_WAIT_MS until it answers with the cached result, for at most IN_PROGRESS_MAX_MS. */
   function saveSignupWithRecovery_(payload, fallbackMonthLabel) {
+    var IN_PROGRESS_WAIT_MS = 5000;
+    var IN_PROGRESS_MAX_MS = 60000;
     var body = Object.assign({}, payload, { clientRequestId: makeClientTelemetryId_() });
     function send_() { return callApi('save', body, 'signup'); }
+    function replay_(since) {
+      return send_().catch(function(e) {
+        if (!(e && e.message === 'save_in_progress') || Date.now() - since >= IN_PROGRESS_MAX_MS) throw e;
+        return new Promise(function(resolve) { setTimeout(resolve, IN_PROGRESS_WAIT_MS); }).then(function() { return replay_(since); });
+      });
+    }
     function extraOf_(r) { return { confirmOutcome: r.outcome, confirmAttempts: r.attempts, confirmElapsedMs: r.elapsedMs }; }
     function reject_(err, outcome, r) {
       err.confirmExtra = outcome === 'unknown' && !r ? { confirmOutcome: 'unknown' } : extraOf_(r);
@@ -4668,7 +4679,7 @@
       setWriteConfirmNotice_(true);
       return confirmWrite_(signupSaveProbe_(body)).then(function(r1) {
         if (r1.outcome === 'unknown') reject_(err, 'unknown', r1);
-        return send_().then(function(res) {
+        return replay_(Date.now()).then(function(res) {
           captureClientError_('save', err, extraOf_(r1)); // recovered: still record the loss
           return res;
         }, function(err2) {
@@ -4678,8 +4689,8 @@
               reject_(err2, r2.outcome, r2);
             });
           }
-          if (err2 && err2.message === 'save_in_progress') reject_(err, 'unknown', r1);
           if (r1.outcome === 'landed') { captureClientError_('save', err, extraOf_(r1)); return degraded_(); }
+          if (err2 && err2.message === 'save_in_progress') reject_(err, 'unknown', r1);
           throw err2;
         });
       }).finally(function() { setWriteConfirmNotice_(false); });

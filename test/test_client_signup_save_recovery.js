@@ -138,7 +138,7 @@ async function test(name, fn) { await fn(); console.log('  ok - ' + name); }
     assert.equal(h.calls('save').length, 1);
   });
 
-  await test('save_in_progress on the replay is reported as unconfirmed, not a server error', async function() {
+  await test('save_in_progress forever, read-back missing: bounded re-asks, then unconfirmed (not a server error)', async function() {
     var saves = 0;
     var h = makeHarness_(function(call) {
       if (call.body.action === 'save') { saves++; return saves === 1 ? lost_() : ok_({ ok: false, error: 'save_in_progress' }); }
@@ -148,6 +148,37 @@ async function test(name, fn) { await fn(); console.log('  ok - ' + name); }
       assert.equal(err.confirmExtra.confirmOutcome, 'unknown');
       return true;
     });
+    var s = h.calls('save');
+    assert.ok(s.length > 2 && s.length <= 15, 'bounded re-asks, got ' + s.length);
+    s.forEach(function(c) { assert.equal(c.body.clientRequestId, s[0].body.clientRequestId); });
+  });
+
+  await test('save_in_progress then the original finishes: the re-ask gets the cached result (the 20-65s save tail)', async function() {
+    var saves = 0;
+    var h = makeHarness_(function(call) {
+      if (call.body.action === 'save') {
+        saves++;
+        if (saves === 1) return lost_();
+        if (saves <= 3) return ok_({ ok: false, error: 'save_in_progress' });
+        return ok_(SAVED_);
+      }
+      return ok_(landedIdentify_());
+    });
+    var res = await h.clock.drain(h.saveSignupWithRecovery_(payload_(), 'December 2026'));
+    assert.deepEqual(res, SAVED_);
+    assert.equal(h.calls('save').length, 4);
+    assert.equal(h.calls('save')[3].body.clientRequestId, h.calls('save')[0].body.clientRequestId);
+  });
+
+  await test('save_in_progress forever but the read-back proved landed: degraded success', async function() {
+    var saves = 0;
+    var h = makeHarness_(function(call) {
+      if (call.body.action === 'save') { saves++; return saves === 1 ? lost_() : ok_({ ok: false, error: 'save_in_progress' }); }
+      return ok_(landedIdentify_());
+    });
+    var res = await h.clock.drain(h.saveSignupWithRecovery_(payload_(), 'December 2026'));
+    assert.equal(res.ok, true);
+    assert.equal(res.savedMonth, 'December 2026');
   });
 
   await test('banner copy: "nothing was lost" only when not unconfirmed', async function() {
