@@ -46,6 +46,8 @@ function makeHarness_(opts) {
   assert.equal(err.ctx.hiddenMs, 0);
   assert.equal(err.ctx.conn, '4g/cellular');
   assert.equal(err.ctx.display, 'standalone');
+  assert.equal(err.ctx.connAtSend, '4g/cellular');
+  assert.equal(err.ctx.spannedHidden, false);
   console.log('  ok - fetch error + environment kept on ctx');
 
   // 2. hidden time during the attempt is measured; long messages truncated; browser display mode.
@@ -62,6 +64,8 @@ function makeHarness_(opts) {
   assert.ok(err2.ctx.fetchErrMsg.length <= 120);
   assert.equal(err2.ctx.display, 'browser');
   assert.equal(err2.ctx.conn, '');
+  assert.equal(err2.ctx.connAtSend, '', 'navigator.connection absent: empty, no throw');
+  assert.equal(err2.ctx.spannedHidden, true, 'hidden during the attempt');
   console.log('  ok - hiddenMs measured, message truncated, browser mode');
 
   // 3. the lostResponse telemetry record carries them (a write: single attempt, no retry).
@@ -72,6 +76,8 @@ function makeHarness_(opts) {
   assert.equal(lost[0].ctx.fetchErrName, 'TypeError');
   assert.equal(lost[0].ctx.visAtSend, 'visible');
   assert.equal(lost[0].ctx.mode, 'network', 'existing fields unchanged');
+  assert.equal(lost[0].ctx.connAtSend, '');
+  assert.equal(lost[0].ctx.spannedHidden, false);
   console.log('  ok - lostResponse record carries the fields');
 
   // 4. no document / navigator.connection (older browsers): still a plain transport error.
@@ -79,5 +85,23 @@ function makeHarness_(opts) {
   delete globalThis.document;
   var err4 = await h4.fetchAttempt_('https://example.test/exec', '{}', 25000).then(function() { assert.fail(); }, function(e) { return e; });
   assert.equal(err4.isTransport, true);
+  console.log('  ok - no document / connection tolerated');
+
+  // 5. connection type at send differs from failure time; still hidden at failure counts as spanned.
+  var nav5 = { onLine: true, connection: { effectiveType: 'wifi' } };
+  var h5 = makeHarness_({ navigator: nav5, fetch: function() {
+    nav5.connection = { effectiveType: '3g', type: 'cellular' };
+    globalThis.document.visibilityState = 'hidden'; fire_(h5);
+    return Promise.reject(new TypeError('Load failed'));
+  } });
+  var err5 = await h5.fetchAttempt_('https://example.test/exec', '{}', 25000).then(function() { assert.fail(); }, function(e) { return e; });
+  assert.equal(err5.ctx.connAtSend, 'wifi');
+  assert.equal(err5.ctx.conn, '3g/cellular');
+  assert.equal(err5.ctx.spannedHidden, true, 'hidden at failure');
+  // hidden at send, visible by failure
+  var h6 = makeHarness_({ visibility: 'hidden', fetch: function() { globalThis.document.visibilityState = 'visible'; fire_(h6); return Promise.reject(new Error('x')); } });
+  var err6 = await h6.fetchAttempt_('https://example.test/exec', '{}', 25000).then(function() { assert.fail(); }, function(e) { return e; });
+  assert.equal(err6.ctx.spannedHidden, true, 'hidden at send');
+  console.log('  ok - connAtSend vs failure-time conn; spannedHidden at send/fail');
   console.log('test_client_transport_env_telemetry.js: all assertions passed');
 })().catch(function(e) { console.error(e); process.exit(1); });

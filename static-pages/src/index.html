@@ -1507,6 +1507,10 @@
   }
   function pageHiddenNowMs_() { return pageHiddenMs_ + (pageHiddenSince_ !== null ? Date.now() - pageHiddenSince_ : 0); }
   function pageVisibility_() { return (typeof document !== 'undefined' && document.visibilityState) || ''; }
+  function connType_() {
+    try { var c = typeof navigator !== 'undefined' && navigator.connection; return c ? [c.effectiveType, c.type].filter(Boolean).join('/') : ''; }
+    catch (e) { return ''; }
+  }
   function attemptEnvAtFailure_(err, sendEnv) {
     var ctx = {};
     try {
@@ -1515,8 +1519,10 @@
       ctx.visAtSend = sendEnv.vis;
       ctx.visAtFail = pageVisibility_();
       ctx.hiddenMs = pageHiddenNowMs_() - sendEnv.hidden;
-      var c = typeof navigator !== 'undefined' && navigator.connection;
-      ctx.conn = c ? [c.effectiveType, c.type].filter(Boolean).join('/') : '';
+      ctx.conn = connType_();
+      ctx.connAtSend = sendEnv.conn;
+      // True when the page was hidden at any point between send and failure (frozen-page artifact).
+      ctx.spannedHidden = ctx.visAtSend === 'hidden' || ctx.visAtFail === 'hidden' || ctx.hiddenMs > 0;
       var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
         (typeof navigator !== 'undefined' && navigator.standalone === true);
       ctx.display = standalone ? 'standalone' : 'browser';
@@ -1527,7 +1533,7 @@
   function fetchAttempt_(url, bodyJson, timeoutMs, hedge) {
     var controller = new AbortController();
     var startedAt = Date.now();
-    var sendEnv = { vis: pageVisibility_(), hidden: pageHiddenNowMs_() };
+    var sendEnv = { vis: pageVisibility_(), hidden: pageHiddenNowMs_(), conn: connType_() };
     var abortedByTimeout = false;
     function abort_(asTimeout) { if (asTimeout) abortedByTimeout = true; controller.abort(); }
     var timeoutId = null;
@@ -1596,7 +1602,8 @@
         fetchErrName: (ctx && ctx.fetchErrName) || '', fetchErrMsg: (ctx && ctx.fetchErrMsg) || '',
         visAtSend: (ctx && ctx.visAtSend) || '', visAtFail: (ctx && ctx.visAtFail) || '',
         hiddenMs: ctx && typeof ctx.hiddenMs === 'number' ? ctx.hiddenMs : null,
-        conn: (ctx && ctx.conn) || '', display: (ctx && ctx.display) || ''
+        conn: (ctx && ctx.conn) || '', display: (ctx && ctx.display) || '',
+        connAtSend: (ctx && ctx.connAtSend) || '', spannedHidden: !!(ctx && ctx.spannedHidden)
       }
     });
   }
