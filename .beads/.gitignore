@@ -81,5 +81,4 @@ last_pull
 proxied_server_client_info.json
 dolt-monitor.*
 
-
 # bd-policy: ignore-jsonl

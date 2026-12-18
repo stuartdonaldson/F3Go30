@@ -75,3 +75,4 @@ tools/perf-results/
 deployment-ledger/
 data/axiom/
 desktop.ini
+*:Zone.Identifier
