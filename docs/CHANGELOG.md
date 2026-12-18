@@ -26,7 +26,14 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
-_Nothing pending — everything below shipped in v2.6.10 (PROD)._
+_Nothing pending — everything below shipped in v2.6.12 (PROD)._
+
+---
+
+## v2.6.12 — Sign-up save and bonus add recover from dropped connections (PROD, 2026-12-18)
+
+- **Fixed: false "Couldn't reach the server" on sign-up save and bonus add** — when the connection drops after the work was done, the app now checks what the server holds, retries a sign-up save once safely (no duplicate confirmation email), confirms a bonus add actually landed instead of reporting it failed, and no longer says "nothing was lost" when it could not confirm — it says it couldn't confirm only when it truly couldn't (F3Go30-5c2a.11, F3Go30-5c2a.12).
+- Diagnostics: failed-request telemetry now records the browser's own error and page state, including connection type when the request was sent and whether the page was backgrounded during it (no personal data) (F3Go30-5c2a.13).
 
 ---
 

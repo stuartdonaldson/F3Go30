@@ -71,8 +71,13 @@ const { readStaticPage_, extractFunction_, extractBoardAccessor_, makeFakeLocalS
   var src = readStaticPage_();
   var fnMatch = src.match(/function performSignupSave_\([\s\S]*?\n  \}/);
   assert.ok(fnMatch, 'performSignupSave_ not found in index.html');
-  assert.match(fnMatch[0], /\}, 'signup'\)\.then\(/,
-    "performSignupSave_ must call callApi(...,'signup') so NS_/CONTEXT_DATE_ echo onto the signup step's save request");
+  // PROD hotfix 2.6.12: the save goes through saveSignupWithRecovery_, which owns the one
+  // callApi('save', ..., 'signup') (and its same-id replay).
+  assert.match(fnMatch[0], /saveSignupWithRecovery_\(/, 'performSignupSave_ must send via saveSignupWithRecovery_');
+  var recMatch = src.match(/function saveSignupWithRecovery_\([\s\S]*?\n  \}\n/);
+  assert.ok(recMatch, 'saveSignupWithRecovery_ not found in index.html');
+  assert.match(recMatch[0], /callApi\('save', body, 'signup'\)/,
+    "saveSignupWithRecovery_ must call callApi(...,'signup') so NS_/CONTEXT_DATE_ echo onto the signup step's save request");
 })();
 
 // ── callApi takes a per-call `cmd` override on this page (one page, two server dispatchers — ──

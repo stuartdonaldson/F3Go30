@@ -280,7 +280,7 @@ function handleSignupPost_(e) {
   var spreadsheet = resolveTemplateSpreadsheet_(e, payload);
   try {
     if (payload.action === 'identify') return jsonOutput_(handleSignupIdentify_(spreadsheet, payload));
-    if (payload.action === 'save')     return jsonOutput_(handleSignupSave_(spreadsheet, payload));
+    if (payload.action === 'save')     return jsonOutput_(withSignupSaveReplayCache_(payload, function() { return handleSignupSave_(spreadsheet, payload); }));
     if (payload.action === 'feedback') return jsonOutput_(handleSignupFeedback_(spreadsheet, payload));
     return jsonOutput_({ ok: false, error: 'unknown_action' });
   } catch (err) {
