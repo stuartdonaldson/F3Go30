@@ -76,3 +76,4 @@ deployment-ledger/
 data/axiom/
 desktop.ini
 *:Zone.Identifier
+.beads.gate.lock
