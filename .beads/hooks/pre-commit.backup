@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# --- BEGIN bd-staging-guard (managed by tools/bd-staging-guard --install) ---
+G="/home/stuar/proj/DevStandard/tools/bd-staging-guard"
+[ -x "$G" ] || G="${DEVSTANDARD:-}/tools/bd-staging-guard"
+if [ -x "$G" ]; then "$G" --check || exit $?; else echo >&2 "bd-staging-guard: script not found, skipping"; fi
+# --- END bd-staging-guard ---
