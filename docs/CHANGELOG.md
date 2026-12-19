@@ -26,7 +26,11 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
-_Nothing pending — everything below shipped in v2.6.12 (PROD)._
+- **Signed-up icon on the dashboard PAX board** — the small "signed up for next month" icon now also appears beside each name on the PAX board rows, not just the team tiles and scorecard ladder (F3Go30-iy5p).
+- **Month Progress tile opens the calendar** — tapping the dashboard's Month Progress tile opens the check-in month calendar.
+- **Solo reminder emails** — a PAX who is Solo or has no team now gets their own check-in reminder, addressed to them ("Hi <name>, you have not yet checked in…") instead of the team wording (F3Go30-0r48).
+- **Add to Home Screen, one nudge and a step-by-step guide** — a single shared nudge replaces the separate ones and links to a new "Save Go30 to your home screen" section in How it Works (iPhone/Safari and Android/Chrome steps); the sign-up and reminder emails link to it too. Do not release until F3Go30-h3xy (deploy sync step deletes that section) is fixed (F3Go30-b8zp).
+- **Bonus add and edit confirm after a dropped connection** — a bonus add or edit whose reply was lost is checked against the server's bonus list instead of being reported as failed (F3Go30-5c2a.8).
 
 ---
 
