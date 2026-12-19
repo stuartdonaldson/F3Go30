@@ -1504,12 +1504,52 @@
   var pageHiddenMs_ = 0;
   var pageHiddenSince_ = null;
   if (typeof document !== 'undefined' && document.addEventListener) {
+    // F3Go30-5c2a.20: a page that LOADS hidden (launched/restored in the background) is hidden from
+    // the start; without this the first visibilitychange-to-visible would be the only signal.
+    if (document.visibilityState === 'hidden') pageHiddenSince_ = Date.now();
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'hidden') { if (pageHiddenSince_ === null) pageHiddenSince_ = Date.now(); }
       else if (pageHiddenSince_ !== null) { pageHiddenMs_ += Date.now() - pageHiddenSince_; pageHiddenSince_ = null; }
     });
   }
   function pageHiddenNowMs_() { return pageHiddenMs_ + (pageHiddenSince_ !== null ? Date.now() - pageHiddenSince_ : 0); }
+
+  /** F3Go30-5c2a.20: setTimeout measured in page-VISIBLE time — the one timer every transport
+   * deadline uses (write abort, read hedge, read deadline). A hidden page is throttled and, past a
+   * few minutes, frozen (Chrome Energy Saver, iOS background): its timers and fetch callbacks are
+   * held, then all run at once on resume. Charging that wall-clock gap to a request made the
+   * overdue deadline abort a hedge attempt launched milliseconds earlier (PROD: 23% of loss
+   * records). When the timer fires and any of its interval was spent hidden (including "still
+   * hidden right now", so it does not matter whether the overdue timer or visibilitychange runs
+   * first on resume), it re-arms for the visible time still owed instead of firing. A segment with
+   * no hidden time fires as-is (setTimeout already guarantees the interval elapsed).
+   * Returns a handle for clearVisibleTimeout_. */
+  function setVisibleTimeout_(fn, ms) {
+    var handle = { id: null };
+    function arm_(wait) {
+      var armedAt = Date.now();
+      var hiddenAtArm = pageHiddenNowMs_();
+      handle.id = setTimeout(function() {
+        var hidden = pageHiddenNowMs_() - hiddenAtArm;
+        if (hidden > 0) {
+          var visible = Math.max(0, Date.now() - armedAt - hidden);
+          if (visible < wait) { arm_(wait - visible); return; }
+        }
+        handle.id = null;
+        fn();
+      }, wait);
+    }
+    arm_(ms);
+    return handle;
+  }
+  function clearVisibleTimeout_(handle) {
+    if (handle && handle.id !== null) { clearTimeout(handle.id); handle.id = null; }
+  }
+
+  /** F3Go30-5c2a.20: an attempt whose life included hidden time is the page's (frozen/suspended),
+   * not the network's: recorded as 'hiddenAttempt' rather than 'lostResponse', and a read does not
+   * charge it to the retry budget. */
+  function attemptSpannedHidden_(err) { return !!(err && err.ctx && err.ctx.spannedHidden); }
   function pageVisibility_() { return (typeof document !== 'undefined' && document.visibilityState) || ''; }
   function connType_() {
     try { var c = typeof navigator !== 'undefined' && navigator.connection; return c ? [c.effectiveType, c.type].filter(Boolean).join('/') : ''; }
@@ -1540,19 +1580,19 @@
     var sendEnv = { vis: pageVisibility_(), hidden: pageHiddenNowMs_(), conn: connType_() };
     var abortedByTimeout = false;
     function abort_(asTimeout) { if (asTimeout) abortedByTimeout = true; controller.abort(); }
-    var timeoutId = null;
+    var timer = null;
     if (hedge) hedge.abort = abort_;
-    else timeoutId = setTimeout(function() { abort_(true); }, timeoutMs);
+    else timer = setVisibleTimeout_(function() { abort_(true); }, timeoutMs);
     return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: bodyJson,
       signal: controller.signal,
     }).then(function(res) {
-      if (timeoutId !== null) clearTimeout(timeoutId);
+      clearVisibleTimeout_(timer);
       return res;
     }, function(fetchErr) {
-      if (timeoutId !== null) clearTimeout(timeoutId);
+      clearVisibleTimeout_(timer);
       throw makeTransportError_({ abortedAtTimeout: abortedByTimeout, elapsedMs: Date.now() - startedAt, ctx: attemptEnvAtFailure_(fetchErr, sendEnv) });
     });
   }
@@ -1592,10 +1632,12 @@
 
   /** F3Go30-5c2a.9 AC5: one 'lostResponse' record per transport-class failed attempt — including
    * one a later retry recovers, which otherwise leaves no trace — so PROD telemetry can count
-   * each loss mode. New fields live under ctx only (F3Go30-u7nk Axiom field budget). */
+   * each loss mode. New fields live under ctx only (F3Go30-u7nk Axiom field budget).
+   * F3Go30-5c2a.20: an attempt that spanned hidden time gets kind 'hiddenAttempt' (same fields),
+   * so frozen-page artifacts stay visible in telemetry without counting as network losses. */
   function captureLostAttempt_(action, err, attempt) {
     var ctx = err && err.ctx;
-    captureClientTelemetry_('lostResponse', action, {
+    captureClientTelemetry_(attemptSpannedHidden_(err) ? 'hiddenAttempt' : 'lostResponse', action, {
       clientRequestId: (err && err.clientRequestId) || '',
       ctx: {
         mode: ctx && ctx.lostResponse ? ctx.lostResponse : (err && err.abortedAtTimeout ? 'timeout' : 'network'),
@@ -1829,7 +1871,12 @@
           var finished = false;
           var pastDeadline = false;
           var lastErr = null;
-          var deadlineTimer = setTimeout(function() {
+          // F3Go30-5c2a.20: one attempt that failed while spanning hidden time is not charged to the
+          // budget (raises maxAttempts once); capped at one so a page stuck hidden cannot loop.
+          var maxAttempts = MAX_READ_ATTEMPTS_;
+          // Both timers count visible time only (setVisibleTimeout_), so a frozen-then-resumed page
+          // neither hedges nor hits the deadline off the time it spent frozen.
+          var deadlineTimer = setVisibleTimeout_(function() {
             if (finished) return;
             pastDeadline = true;
             open.slice().forEach(function(a) { a.hedge.abort(true); });
@@ -1837,9 +1884,9 @@
 
           function finish_(settle, value, winner) {
             finished = true;
-            clearTimeout(deadlineTimer);
+            clearVisibleTimeout_(deadlineTimer);
             var others = open.filter(function(a) { return a !== winner; });
-            open.forEach(function(a) { if (a.timer !== null) clearTimeout(a.timer); });
+            open.forEach(function(a) { clearVisibleTimeout_(a.timer); });
             open = [];
             // Aborting a loser is not a lost response: its rejection lands after `finished` and
             // is ignored in onFail_.
@@ -1852,10 +1899,10 @@
             inFlightAttempts_[seq] = launched;
             updateSyncingIndicator_();
             // The last attempt needs no hedge timer — the overall deadline covers it.
-            if (a.n < MAX_READ_ATTEMPTS_) {
-              a.timer = setTimeout(function() {
+            if (a.n < maxAttempts) {
+              a.timer = setVisibleTimeout_(function() {
                 a.timer = null;
-                if (!finished && !pastDeadline && launched < MAX_READ_ATTEMPTS_) launch_();
+                if (!finished && !pastDeadline && launched < maxAttempts) launch_();
               }, REQUEST_TIMEOUT_MS_);
             }
             fetchParsedAttempt_(url, bodyJson, REQUEST_TIMEOUT_MS_, a.hedge).then(function(parsed) {
@@ -1868,11 +1915,12 @@
             }, function(err) {
               if (finished) return; // aborted because another attempt won (or already settled)
               open = open.filter(function(o) { return o !== a; });
-              if (a.timer !== null) { clearTimeout(a.timer); a.timer = null; }
+              clearVisibleTimeout_(a.timer); a.timer = null;
               if (!err || !err.isTransport) { finish_(reject, err); return; }
               noteLostAttempt_(err, a.n);
               lastErr = err;
-              if (!pastDeadline && launched < MAX_READ_ATTEMPTS_) { launch_(); return; }
+              if (attemptSpannedHidden_(err) && maxAttempts === MAX_READ_ATTEMPTS_) maxAttempts++;
+              if (!pastDeadline && launched < maxAttempts) { launch_(); return; }
               if (open.length === 0) {
                 lastErr.ctx = Object.assign({}, lastErr.ctx, { attempts: launched });
                 finish_(reject, lastErr);
