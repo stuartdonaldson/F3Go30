@@ -583,5 +583,57 @@ class FetchFromStore(unittest.TestCase):
         self.assertEqual(raw["eventsByWeek"], [])
 
 
+class DedupeAndHiddenAttempts(unittest.TestCase):
+    """F3Go30-5c2a.16: client counts use distinct data.id; spannedHidden lost responses are their
+    own kind (hiddenAttempt), not a lost response."""
+    END = datetime(2026, 10, 5, 12, tzinfo=timezone.utc)
+    START = datetime(2026, 8, 1, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._root, store.STORE_ROOT = store.STORE_ROOT, pathlib.Path(self._tmp.name)
+        ev = FetchFromStore.ev
+        v = dict(clientVersion="2.6.9", f3Name="A")
+        recs = [
+            ev("2026-10-03T10:00:00.000Z", "doPost", version="2.6.9"),
+            ev("2026-10-03T12:00:00.000Z", "clientTelemetry", kind="lostResponse", id="L1", **v),
+            # same record re-uploaded after >24h: arrival 30h later, same client ts
+            ev("2026-10-04T18:00:00.000Z", "clientTelemetry", kind="lostResponse", id="L1",
+               ts="2026-10-03T12:00:00.000Z", **v),
+            ev("2026-10-03T12:05:00.000Z", "clientTelemetry", kind="error", id="E1", errorText="x", **v),
+            ev("2026-10-03T12:06:00.000Z", "clientTelemetry", kind="error", id="E1", errorText="x", **v),
+            ev("2026-10-03T12:10:00.000Z", "clientTelemetry", kind="lostResponse", id="H1",
+               ctx={"spannedHidden": True, "mode": "timeout"}, **v),
+            ev("2026-10-03T12:11:00.000Z", "clientTelemetry", kind="hiddenAttempt", id="H2",
+               ctx={"spannedHidden": True}, **v),
+        ]
+        store._add_rows("prod", [store.to_row(r) for r in recs])
+        self.raw = ah.fetch(store.connect(["prod"]), "prod", self.START, self.END)
+        self.c = next(r for r in self.raw["clientByVersion"] if r["period"] == "2.6.9")
+
+    def tearDown(self):
+        store.STORE_ROOT = self._root
+        self._tmp.cleanup()
+
+    def test_duplicates_count_once(self):
+        self.assertEqual((self.c["lost"], self.c["err"]), (1, 1))
+
+    def test_hidden_attempts_are_separate_and_legacy_rows_reclassified(self):
+        self.assertEqual(self.c["hidden"], 2)
+        self.assertEqual(self.c["lostTimeout"], 0)     # the spannedHidden timeout is not a loss
+
+    def test_hidden_attempts_are_not_failures(self):
+        self.assertEqual(self.c["affected"], 1)        # PAX A hit a failure; hidden attempts add nobody
+        self.assertEqual(self.raw["repeatFailures"], [])
+
+    def test_events_by_week_uses_deduped_classified_keys(self):
+        got = {r["key"]: r["n"] for r in self.raw["eventsByWeek"]}
+        self.assertEqual(got["clientTelemetry:lostResponse"], 1)
+        self.assertEqual(got["clientTelemetry:hiddenAttempt"], 2)
+
+    def test_merge_and_default_fields_carry_hidden(self):
+        self.assertIn("hidden", ah.CLIENT_COUNT_FIELDS)
+
+
 if __name__ == "__main__":
     unittest.main()

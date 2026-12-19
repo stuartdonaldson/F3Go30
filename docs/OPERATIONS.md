@@ -69,7 +69,7 @@ an optional `telemetry: { records: [...] }` (≤ 5 records, ~2KB). `handleChecki
 records before running the action and returns `telemetryAck: [ids]` on every JSON response,
 `ok:false` included. The client dequeues only acked ids. An old client sends neither field and is
 unchanged. A new client on an old server gets no `telemetryAck` and falls back to the standalone
-`clientTelemetry` upload. Server dedupe is per-id CacheService keys (6h TTL). The retired
+`clientTelemetry` upload. Server dedupe is per-id CacheService keys (6h TTL, fast path) backed by a sharded UserProperties store holding ids for 8 days (F3Go30-5c2a.16; not ScriptProperties, which is read whole on every request). The retired
 `CLIENT_TELEMETRY_DEDUPE_SEEN_IDS` Script Property is no longer read or written and can be deleted.
 
 **Team roster (ADR-023), an example of the rule:** identify adds `teamList` (the TeamDB
@@ -732,6 +732,18 @@ local Parquet files so PROD metrics persist, and the reports run against them.
 - **Location**: `data/axiom/<env>/events/<YYYY-MM>.parquet` (zstd) and
   `data/axiom/prod/timing_daily/<YYYY-MM>.parquet`. Gitignored and **local only — not backed up**;
   deleting it just means the next sync re-pulls Axiom's last 30 days (anything older is gone).
+- **Deduped client telemetry (F3Go30-5c2a.16)**: the same client record (`data.id`) can land as
+  several raw `clientTelemetry` rows (~20% of PROD rows; re-uploads 6h-7d after the first, past the
+  server's old 6h CacheService window). Query `client_events` (clientTelemetry only) or
+  `events_dedup` (all events, duplicates removed) instead of `events` for any client-event count:
+  one row per `(env, data.id)`, earliest `_time` kept, id-less rows kept. `--health` reads
+  `events_dedup` and reclassifies `lostResponse` rows whose `ctx.spannedHidden` is true (a wait that
+  spanned the page being hidden) as kind `hiddenAttempt`, shown as its own "Hidden (not a loss)"
+  column and excluded from lost/affected rates. The live-APL fallback (`fetch_live`) applies the
+  `hiddenAttempt` split but cannot dedupe by id.
+  Server side the dedupe window is now 8 days (client queue keeps 7): `ctlSeenLong:<0-31>`
+  UserProperties shards of `{idPrefix: isoMinute}`, ~4KB each at today's ~350 ids/day, oldest
+  dropped if a shard nears the 9KB value cap.
 - **Sync**: `python tools/query_axiom.py --sync --env prod|sit` pulls rows newer than the stored
   watermark (minus a 1h overlap, up to now-10m) in 1-day chunks and prints
   `{fetched, added, pruned, rolled_up}`; re-running adds 0 (row-hash dedup). A first sync backfills
