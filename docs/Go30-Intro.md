@@ -118,4 +118,29 @@ Go30 Q, Little John
 <p style="margin:0;">You can go it alone — but you won't go as far. Team up with 3–5 fellow HIMs who share your drive, usually grouped by AO since Shieldlock works best with proximity, and let them help you stay accountable. Joining a team is optional but highly encouraged — you can also participate solo.</p>
 <p style="margin:8px 0 0;">Men who pursue hard things together become men who achieve them.</p>
 <!-- HOW-IT-WORKS:END -->
+<!--
+  HOME-SCREEN-GUIDE (F3Go30-b8zp, F3Go30-h3xy): step-by-step Add to Home Screen guide. Unlike the fragment
+  above it is emitted ONLY into the standalone static-pages/src/how-it-works.html (anchor
+  #save-to-home-screen, linked from the in-app nudge and the signup/reminder emails), never into
+  index.html's #howBody. tools/sync-how-it-works.js injects it; edit it here, not in the copy.
+-->
+<!-- HOME-SCREEN-GUIDE:START -->
+<p class="how-section-head" id="save-to-home-screen">SAVE GO30 TO YOUR HOME SCREEN</p>
+<p style="margin:0 0 10px;">Open your personal check-in link first, then save that page so it remembers you and you never retype your name. Menu wording changes between phone and browser versions; the names below are the closest match to what you should see.</p>
+<p style="margin:0 0 4px;"><strong>iPhone (Safari)</strong></p>
+<ol style="margin:0 0 12px;padding-left:18px;display:flex;flex-direction:column;gap:4px;">
+  <li>Open your Go30 check-in link in Safari.</li>
+  <li>Tap the <strong>Share</strong> button (a square with an arrow pointing up).</li>
+  <li>Scroll the list and tap <strong>Add to Home Screen</strong>.</li>
+  <li>Tap <strong>Add</strong>. Go30 now appears on your Home Screen.</li>
+</ol>
+<p style="margin:0 0 4px;"><strong>Android (Chrome)</strong></p>
+<ol style="margin:0 0 14px;padding-left:18px;display:flex;flex-direction:column;gap:4px;">
+  <li>Open your Go30 check-in link in Chrome.</li>
+  <li>Tap the <strong>&#8942;</strong> menu (three dots, top right).</li>
+  <li>Tap <strong>Add to Home screen</strong> (some versions say <strong>Install app</strong>).</li>
+  <li>Confirm with <strong>Add</strong> or <strong>Install</strong>. Go30 now appears on your Home Screen.</li>
+</ol>
+<p style="margin:0 0 14px;font-size:13px;opacity:.85;">Another browser? Look in its menu or Share button for &ldquo;Bookmark&rdquo; or &ldquo;Add to Home Screen&rdquo;.</p>
+<!-- HOME-SCREEN-GUIDE:END -->
 
