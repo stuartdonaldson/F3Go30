@@ -12,7 +12,11 @@ function makeFakeProperties_() {
 }
 
 var fakeProps = makeFakeProperties_();
-global.PropertiesService = { getScriptProperties: function() { return fakeProps; } };
+var fakeUserProps = makeFakeProperties_();
+global.PropertiesService = {
+  getScriptProperties: function() { return fakeProps; },
+  getUserProperties: function() { return fakeUserProps; },
+};
 
 // CacheService stand-in (F3Go30-ga01: per-id dedupe keys). expire() simulates the 6h TTL lapsing.
 function makeFakeCache_() {
@@ -41,7 +45,11 @@ const {
 
 function reset_() {
   fakeProps = makeFakeProperties_();
-  global.PropertiesService = { getScriptProperties: function() { return fakeProps; } };
+  fakeUserProps = makeFakeProperties_();
+  global.PropertiesService = {
+    getScriptProperties: function() { return fakeProps; },
+    getUserProperties: function() { return fakeUserProps; },
+  };
   fakeCache = makeFakeCache_();
   loggedEntries = [];
 }
@@ -79,16 +87,69 @@ function testSameIdNeverLoggedTwiceAcrossManyRetries() {
   assert.equal(loggedEntries.length, 1);
 }
 
-// Once an id's CacheService key expires (6h TTL), a re-upload of that same id is logged again —
-// an accepted tradeoff: with acks (F3Go30-ga01) a record is dequeued within one round trip, so a
-// re-send after 6h means the client never received any ack in that time.
-function testExpiredIdIsLoggedAgain() {
+// F3Go30-5c2a.16: the CacheService key (6h cap) is only the fast path. A second, sharded
+// UserProperties store (not ScriptProperties: that one is read whole on every request) keeps ids
+// for DEDUPE_WINDOW_DAYS, past the client queue's 7-day record age, so a late re-upload is not
+// re-logged even after the cache key has lapsed.
+function withNow_(ms, fn) {
+  var real = Date.now;
+  Date.now = function() { return ms; };
+  try { return fn(); } finally { Date.now = real; }
+}
+var T0 = Date.parse('2026-12-10T12:00:00.000Z');
+var HOUR = 60 * 60 * 1000, DAY = 24 * HOUR;
+
+function testExpiredCacheKeyDoesNotRelogWithinTheLongWindow() {
   reset_();
-  handleClientTelemetryBatch_([{ id: 'expired-1', ts: new Date().toISOString(), kind: 'error', action: 'dashboard' }]);
-  assert.ok(fakeCache.lastTtl > 0 && fakeCache.lastTtl <= 6 * 60 * 60, 'dedupe keys carry a TTL at or under 6h');
+  withNow_(T0, function() { handleClientTelemetryBatch_([{ id: 'late-1', kind: 'error', action: 'dashboard' }]); });
+  assert.ok(fakeCache.lastTtl > 0 && fakeCache.lastTtl <= 6 * 60 * 60, 'cache keys carry a TTL at or under 6h');
   fakeCache.expire();
-  var result = handleClientTelemetryBatch_([{ id: 'expired-1', ts: new Date().toISOString(), kind: 'error', action: 'dashboard' }]);
-  assert.equal(result.logged, 1);
+  [30 * HOUR, 3 * DAY, 6.9 * DAY].forEach(function(later) {
+    var r = withNow_(T0 + later, function() { return handleClientTelemetryBatch_([{ id: 'late-1', kind: 'error', action: 'dashboard' }]); });
+    assert.equal(r.logged, 0, 're-upload ' + later / HOUR + 'h later must not be re-logged');
+    assert.deepEqual(r.ackIds, ['late-1'], 'still acked so the client dequeues it');
+    fakeCache.expire();
+  });
+  assert.equal(loggedEntries.length, 1);
+}
+
+function testIdIsForgottenAfterTheWindow() {
+  reset_();
+  withNow_(T0, function() { handleClientTelemetryBatch_([{ id: 'old-1', kind: 'error' }]); });
+  fakeCache.expire();
+  var r = withNow_(T0 + 9 * DAY, function() { return handleClientTelemetryBatch_([{ id: 'old-1', kind: 'error' }]); });
+  assert.equal(r.logged, 1, 'beyond the window the store has pruned the id');
+}
+
+function testLongStoreIsUserPropertiesNotScriptProperties() {
+  reset_();
+  withNow_(T0, function() { handleClientTelemetryBatch_([{ id: 'u-1', kind: 'error' }]); });
+  assert.equal(Object.keys(fakeProps._store).length, 0, 'ScriptProperties (read whole per request) stays untouched');
+  assert.ok(Object.keys(fakeUserProps._store).length >= 1);
+}
+
+function testShardsStayUnderThePropertyValueLimit() {
+  reset_();
+  withNow_(T0, function() {
+    for (var b = 0; b < 400; b++) {
+      var batch = [];
+      for (var i = 0; i < 25; i++) batch.push({ id: require('node:crypto').randomUUID(), kind: 'error' });
+      handleClientTelemetryBatch_(batch);
+    }
+  });
+  Object.keys(fakeUserProps._store).forEach(function(k) {
+    assert.ok(fakeUserProps._store[k].length <= 9000, k + ' must stay under the 9KB property value cap');
+  });
+}
+
+function testUserPropertiesFailureDegradesToCacheOnly() {
+  reset_();
+  global.PropertiesService = { getScriptProperties: function() { return fakeProps; },
+                               getUserProperties: function() { throw new Error('boom'); } };
+  var first = handleClientTelemetryBatch_([{ id: 'f-1', kind: 'error' }]);
+  var second = handleClientTelemetryBatch_([{ id: 'f-1', kind: 'error' }]);
+  assert.equal(first.logged, 1);
+  assert.equal(second.logged, 0, 'the cache still dedupes');
 }
 
 // Malformed batch entries (no id, or the whole payload not an array) are skipped, never thrown —
@@ -211,7 +272,11 @@ function run() {
     testLogsANewRecord,
     testDedupesRepeatedIdWithinWindow,
     testSameIdNeverLoggedTwiceAcrossManyRetries,
-    testExpiredIdIsLoggedAgain,
+    testExpiredCacheKeyDoesNotRelogWithinTheLongWindow,
+    testIdIsForgottenAfterTheWindow,
+    testLongStoreIsUserPropertiesNotScriptProperties,
+    testShardsStayUnderThePropertyValueLimit,
+    testUserPropertiesFailureDegradesToCacheOnly,
     testMalformedRecordsAreSkippedNotThrown,
     testF3NameIsMaskedBeforeLogging,
     testBatchIsCappedAtMax,
