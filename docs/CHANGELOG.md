@@ -112,6 +112,12 @@ _Patch releases within the 2.6 series; all of this is live in PROD as of v2.6.8 
   dashboards showed no history; the cause is fixed.
 - **Check-in calendar keeps up with quick taps** — tapping several days quickly could leave the
   highlight on the wrong day or drop days from the calendar.
+- **Faster check-in and app open** — a check-in tap now does less work on the server before it
+  confirms, and opening the app skips several repeated spreadsheet reads (F3Go30-y0pw,
+  F3Go30-ptbf, F3Go30-nclp, F3Go30-m732).
+- **Scorecard scores stop at today** — days you pre-marked ahead no longer count toward your score
+  until they arrive (F3Go30-h8tt).
+- **Steadier Scorecard** — team colours and team order now stay the same from one load to the next.
 - **Bonus form: "Description (required)"** — the ambiguous "What / Where / Who" label is renamed.
 - **Feedback: star ratings are marked optional.**
 - **Logging out signs you out on the server too**, not just on that device.
