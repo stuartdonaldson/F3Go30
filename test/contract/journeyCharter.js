@@ -207,6 +207,18 @@ const JOURNEY_CHARTER = {
     status: 'built',
   },
 
+  'inspire-pax-name-live-check': {
+    theme:
+      'Inspire entry naming a new PAX: acceptance, each rejection across two months, the sheet formulas\' own Complete and Score, and the form',
+    entryPoints: ['checkin.bonusAdd'],
+    acIds: ['bonus inspire-names-a-new-pax', 'bonus inspire-name-counts-in-sheet'],
+    invariants: null,
+    whySeparate:
+      'The only journey that needs its own namespace: a PAX can be claimed once and the app has no delete, so it cannot repeat against SIT\'s own trackers. It alone reads the score back from the sheet\'s own formulas after a bonus write',
+    tier: TIER_LIVE_WEBAPP,
+    status: 'built',
+  },
+
   'transport-resilience': {
     theme:
       'Transport failure handling with real `fetch`, real `AbortController`, real timers; failures injected by routing',

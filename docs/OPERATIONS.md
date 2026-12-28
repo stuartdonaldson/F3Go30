@@ -78,6 +78,12 @@ installed client's AO dropdown and custom-team datalist each still show the rost
 `data.teamType` is `'other'` for any non-blank team, routing an old client to its free-text field.
 Save ignores any `teamType` it receives; the team is snapped to its TeamDB spelling server-side.
 
+**Inspire PAX names (F3Go30-5dt9), an example of the rule:** `bonusAdd`/`bonusEdit` accept an F3
+name in the existing `link` field. A refused name returns `error: 'invalid_link'`, which older
+clients already show inline, plus an additive `reason` (`pax_is_self`, `pax_not_signed_up`,
+`pax_not_new`, `pax_already_claimed`) that current clients turn into the specific message. The name
+is stored exactly as sent because clients confirm a lost write by comparing `link` exactly.
+
 Clients also *self-heal* once they do reach the server: an identify response's `config.appVersion`
 is compared against the document's own `STATIC_BUILD_VERSION_`, and a mismatch raises a
 dismissible "newer version available — reload" banner (F3Go30-833s.18). That shortens the skew

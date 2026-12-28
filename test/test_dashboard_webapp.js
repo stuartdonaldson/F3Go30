@@ -4311,6 +4311,105 @@ function makeBonusMonthFixture_(opts) {
   delete global.formatRegistrationMonth_;
 })();
 
+// F3Go30-5dt9: Inspire entries that name a new PAX, through the real handlers across Dec 2026 /
+// Jan 2027. The template fake serves TrackerDB + PaxDB; each month is its own fake tracker.
+(function testInspirePaxNameThroughHandlersAcrossTheYearBoundary() {
+  installFakePropertiesStore_();
+  fakeScriptCache_ = makeFakeScriptCache_();
+  global.CacheService = { getScriptCache: function() { return fakeScriptCache_; } };
+  installDefaultLockService_();
+  global.formatRegistrationMonth_ = function() { return 'Month'; };
+
+  function month(sheetId, year, m) {
+    return makeBonusMonthFixture_({ sheetId: sheetId, f3Name: 'Anchor', email: 'anchor@x.com', year: year, month: m,
+      rawScoreBefore: 1, scoreBefore: 1, rawScoreAfter: 1, scoreAfter: 2 });
+  }
+  global.resolveContextDate_ = function() { return new Date(2027, 0, 5, 9, 0); };
+  var dec = month('nm-dec', 2026, 11), jan = month('nm-jan', 2027, 0);
+  var opens = [];
+  installFakeSpreadsheetById_({ 'nm-dec': dec.spreadsheet, 'nm-jan': jan.spreadsheet });
+  var realOpen = global.SpreadsheetApp.openById;
+  global.SpreadsheetApp.openById = function(id) { opens.push(id); return realOpen(id); };
+  global.resolveTrackerForContextDate = function(date) {
+    var fx = date.getMonth() === 0 ? jan : dec;
+    return { sheetId: fx.sheetId, trackerUrl: '', startDate: fx.monthInfo.startDate };
+  };
+
+  var paxDbReads = 0;
+  function table(rows) { return { getDataRange: function() { return { getValues: function() { return rows; } }; } }; }
+  var template = {
+    getId: function() { return 'nm-template'; },
+    getSheetByName: function(name) {
+      if (name === 'TrackerDB') return table([['StartDate', 'SheetId'],
+        [new Date(2026, 9, 1), 'nm-oct'], [new Date(2026, 11, 1), 'nm-dec'], [new Date(2027, 0, 1), 'nm-jan']]);
+      if (name === 'PaxDB') {
+        paxDbReads++;
+        return table([['SheetId', 'F3 Name'], ['nm-dec', 'Anchor'], ['nm-jan', 'Anchor'], ['nm-dec', 'Sparky'],
+          ['nm-jan', 'Rookie'], ['nm-oct', 'Old Timer'], ['nm-dec', 'Old Timer'], ['nm-jan', 'Old Timer'], ['nm-dec', 1000]]);
+      }
+      return null;
+    },
+  };
+  function entry(link, whenIso, over) {
+    return Object.assign({ f3Name: 'Anchor', email: 'anchor@x.com', type: 'Inspire', whenIso: whenIso, message: 'm ' + link, link: link }, over);
+  }
+  function add(link, whenIso, over) { return handleBonusAdd_(template, entry(link, whenIso, over)); }
+
+  try {
+    assert.equal(add('https://x.test/1', '2026-12-30').ok, true);
+    assert.equal(add('Sparky', '2026-12-30', { type: 'Fellowship' }).ok, true);
+    assert.equal(add('Sparky', '2026-12-30', { message: '' }).error, 'message_required');
+    assert.equal(paxDbReads, 0, 'only an entry that names a PAX pays for the roster read');
+
+    assert.deepEqual(add('Old Timer', '2026-12-30'), { ok: false, error: 'invalid_link', reason: 'pax_not_new' });
+    assert.equal(add('Nobody', '2026-12-30').reason, 'pax_not_signed_up');
+    assert.equal(add('anchor', '2026-12-30').reason, 'pax_is_self');
+
+    // December activity entered in January, naming a December-only PAX.
+    paxDbReads = 0;
+    var accepted = add('sparky', '2026-12-30');
+    assert.deepEqual(accepted, { ok: true, rowIndex: accepted.rowIndex });
+    assert.equal(paxDbReads, 1, 'one roster read per named entry');
+    var row = dec.bonusSheet._rows[accepted.rowIndex - 2];
+    assert.equal(row[8], 'sparky', 'stored as typed, so an exact read-back confirm still matches');
+    assert.equal(add('1000', '2026-12-31').ok, true, 'all-digit F3 name');
+
+    // Once per claimant across months: Rookie is claimed in December, then again in January.
+    assert.equal(add('Rookie', '2026-12-31').ok, true, 'signed up for next month only');
+    assert.equal(add('ROOKIE', '2027-01-02').reason, 'pax_already_claimed');
+
+    // The neighbour month is served from the shared cached rows, not a fresh open.
+    opens = [];
+    assert.equal(add('Rookie', '2027-01-03').reason, 'pax_already_claimed');
+    assert.equal(opens.indexOf('nm-dec'), -1, 'no cold open of the neighbouring tracker');
+
+    // Editing the message alone neither re-reads the roster nor re-checks the name.
+    paxDbReads = 0;
+    var before = { type: 'Inspire', whenIso: '2026-12-30', message: 'm sparky', link: 'sparky' };
+    assert.equal(handleBonusEdit_(template, entry('sparky', '2026-12-30',
+      { message: 'fixed', rowIndex: accepted.rowIndex, originalWhenIso: '2026-12-30', original: before })).ok, true);
+    assert.equal(paxDbReads, 0);
+    // Changing the name does.
+    var edited = Object.assign({}, before, { message: 'fixed' });
+    assert.equal(handleBonusEdit_(template, entry('Old Timer', '2026-12-30',
+      { rowIndex: accepted.rowIndex, originalWhenIso: '2026-12-30', original: edited })).reason, 'pax_not_new');
+
+    // Moving the entry to January re-checks for the new month: Sparky is in December only.
+    assert.equal(handleBonusEdit_(template, entry('sparky', '2027-01-02',
+      { rowIndex: accepted.rowIndex, originalWhenIso: '2026-12-30', original: edited })).reason, 'pax_not_signed_up');
+    // Rookie is fine there, and the entry being moved doesn't count as its own earlier claim.
+    var rookie = { type: 'Inspire', whenIso: '2026-12-31', message: 'm Rookie', link: 'Rookie' };
+    assert.equal(handleBonusEdit_(template, entry('Rookie', '2027-01-02',
+      { originalWhenIso: '2026-12-31', original: rookie })).ok, true);
+    assert.equal(add('Rookie', '2026-12-31', { message: 'again' }).reason, 'pax_already_claimed', 'and the move is seen from December');
+  } finally {
+    global.resolveContextDate_ = function() { return new Date(); };
+    delete global.SpreadsheetApp;
+    delete global.resolveTrackerForContextDate;
+    delete global.formatRegistrationMonth_;
+  }
+})();
+
 console.log('test_dashboard_webapp.js: bonus write-through cache assertions passed');
 
 // ── F3Go30-uz9e.3: streak caps decoupled from history-window length ─────────────────────────

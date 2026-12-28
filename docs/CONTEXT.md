@@ -88,7 +88,8 @@ month's tracker in minutes without manual sheet or trigger configuration in the 
 - From that same check-in page, let the identified PAX list, add, and edit their own Bonus
   Tracker entries (EHing FNG, Fellowship, Q Point, Inspire) without opening the spreadsheet — a
   Slack link is required before EHing FNG, Q Point, or Inspire entries count toward score, same
-  rule the Bonus Tracker sheet's own formulas already enforce for manual entries. A month-nav
+  rule the Bonus Tracker sheet's own formulas already enforce for manual entries. An Inspire
+  entry may instead name a new PAX the claimant brought into Go30. A month-nav
   header (mirroring Scorecard's) lets the PAX page back up to two months and view/edit that
   month's entries, capped forward at the real current month.
 - Identify once, remembered everywhere: a PAX's F3 Name + Email, once entered on either the

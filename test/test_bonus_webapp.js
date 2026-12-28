@@ -26,6 +26,8 @@ global.GasLogger = { log: function() {}, run: function(name, fn) { return fn(); 
 const {
   BONUS_TYPE_RULES_,
   validateBonusEntry_,
+  checkBonusPaxName_,
+  otherBonusClaimSheetIds_,
   formatBonusRowForClient_,
   findNextBonusRow_,
   addBonusEntry_,
@@ -130,7 +132,7 @@ function makeMockBonusSheet_(maxRows, names, fullRows) {
   })();
 
   (function testLinkRequiredTypeRejectsMalformedLink() {
-    var result = validateBonusEntry_({ type: type, whenIso: '2026-06-01', message: 'did the thing', link: 'not a url' });
+    var result = validateBonusEntry_({ type: type, whenIso: '2026-06-01', message: 'did the thing', link: 'https:// not a url' });
     assert.equal(result.ok, false);
     assert.equal(result.error, 'invalid_link');
   })();
@@ -147,6 +149,75 @@ function makeMockBonusSheet_(maxRows, names, fullRows) {
   assert.equal(BONUS_TYPE_RULES_['Fellowship'].requiresLink, false);
   assert.equal(BONUS_TYPE_RULES_['Q Point'].requiresLink, true);
   assert.equal(BONUS_TYPE_RULES_['Inspire'].requiresLink, true);
+})();
+
+// ── F3Go30-5dt9: a new PAX's F3 name as Inspire evidence ─────────────────────────────────────
+(function testOnlyInspireAcceptsANameInPlaceOfALink() {
+  function validate(type, link) { return validateBonusEntry_({ type: type, whenIso: '2026-12-28', message: 'm', link: link }); }
+  assert.deepEqual(validate('Inspire', ' Sparky '), { ok: true, paxName: 'Sparky' });
+  assert.deepEqual(validate('Inspire', 'https://x.test/1'), { ok: true });
+  assert.equal(validate('Q Point', 'Sparky').error, 'invalid_link');
+  assert.equal(validate('EHing FNG', 'Sparky').error, 'invalid_link');
+  assert.deepEqual(validate('Fellowship', 'Sparky'), { ok: true });
+})();
+
+// [case, named PAX, activity date, expected reason or null] — claimant is always "Little John".
+var PAX_MONTHS_ = {
+  'little john': { '2026-10': 'oct', '2026-11': 'nov', '2026-12': 'dec', '2027-01': 'jan' },
+  'dec only': { '2026-12': 'dec' },
+  'jan only': { '2027-01': 'jan' },
+  'dec and jan': { '2026-12': 'dec', '2027-01': 'jan' },
+  'since nov': { '2026-11': 'nov', '2026-12': 'dec' },
+  'since oct': { '2026-10': 'oct', '2026-12': 'dec', '2027-01': 'jan' },
+  'nov only': { '2026-11': 'nov' },
+};
+[
+  ['signed up this month', 'Dec Only', '2026-12-30', null],
+  ['case and spacing ignored', '  DEC only ', '2026-12-30', null],
+  ['signed up for next month only, across the year', 'Jan Only', '2026-12-30', null],
+  ['late joiner who took both months', 'Dec And Jan', '2027-01-04', null],
+  ['first month is the month before the activity', 'Since Nov', '2026-12-01', null],
+  ['one month too old', 'Since Oct', '2026-12-31', 'pax_not_new'],
+  ['too old, across the year', 'Since Nov', '2027-01-02', 'pax_not_signed_up'],
+  ['new, but signed up only before the activity month', 'Nov Only', '2026-12-05', 'pax_not_signed_up'],
+  ['signed up only for a month after next', 'Jan Only', '2026-11-30', 'pax_not_signed_up'],
+  ['unknown name', 'Nobody', '2026-12-05', 'pax_not_signed_up'],
+  ['name that is an Object.prototype key', 'constructor', '2026-12-05', 'pax_not_signed_up'],
+  ['naming yourself', 'little john', '2026-12-05', 'pax_is_self'],
+].forEach(function(c) {
+  var monthsByName = Object.assign(Object.create(null), PAX_MONTHS_);
+  var rejection = checkBonusPaxName_(c[1], 'Little John', c[2], monthsByName);
+  assert.equal(rejection && rejection.reason, c[3], c[0]);
+  // Installed clients only know 'invalid_link' (docs/OPERATIONS.md, API compatibility).
+  if (rejection) assert.equal(rejection.error, 'invalid_link', c[0]);
+});
+
+(function testOtherMonthsToCheckAreBoundedByTheNamedPaxsFirstMonth() {
+  assert.deepEqual(otherBonusClaimSheetIds_('Dec And Jan', 'Little John', 'jan', '2027-01-04', PAX_MONTHS_), ['nov', 'dec']);
+  assert.deepEqual(otherBonusClaimSheetIds_('Dec And Jan', 'Little John', 'dec', '2026-12-28', PAX_MONTHS_), ['nov'],
+    'January has not started, so it is not opened');
+  assert.deepEqual(otherBonusClaimSheetIds_('Dec Only', 'Jan Only', 'jan', '2027-01-04', PAX_MONTHS_), [],
+    'only months the claimant is signed up for');
+})();
+
+(function testAPaxIsClaimedOncePerClaimantWithinAMonth() {
+  fakeScriptCache_ = makeFakeScriptCache_();
+  var sheet = makeMockBonusSheet_(20, []);
+  function claim(over) { return Object.assign({ type: 'Inspire', whenIso: '2026-12-03', message: 'brought him in', link: 'Sparky' }, over); }
+  assert.equal(addBonusEntry_(sheet, 'Little John', claim()).ok, true);
+  assert.equal(addBonusEntry_(sheet, 'Little John', claim()).duplicate, true, 'a replayed add is still a success');
+  assert.equal(addBonusEntry_(sheet, 'Little John', claim({ whenIso: '2026-12-20', link: 'sparky' })).reason, 'pax_already_claimed');
+  assert.equal(addBonusEntry_(sheet, 'Crazy Ivan', claim()).ok, true, 'another claimant may name the same PAX');
+
+  // Editing: own entry is not its own duplicate, but a second entry can't take the claimed name.
+  assert.equal(editBonusEntry_(sheet, 'Little John', 2, claim({ message: 'fixed typo' }), claim()).ok, true);
+  var other = { type: 'Inspire', whenIso: '2026-12-21', message: 'post', link: 'https://x.test/1' };
+  var otherRow = addBonusEntry_(sheet, 'Little John', other).rowIndex;
+  assert.equal(editBonusEntry_(sheet, 'Little John', otherRow, Object.assign({}, other, { link: 'SPARKY' }), other).reason, 'pax_already_claimed');
+})();
+
+(function testAnAllDigitNameStoredAsANumberReadsBackAsText() {
+  assert.strictEqual(formatBonusRowForClient_(['A', 1, '', 1, true, 'Inspire', new Date(2026, 11, 3), 'm', 1000], 2).link, '1000');
 })();
 
 // ── formatBonusRowForClient_ ─────────────────────────────────────────────

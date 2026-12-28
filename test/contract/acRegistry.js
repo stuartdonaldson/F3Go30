@@ -138,6 +138,10 @@ const AC_REGISTRY = {
     'the bonus page pages months on its own state, not the check-in day-nav view date (F3Go30-5ire)',
   'bonus edit-by-identity':
     'editing a bonus entry locates it by identity rather than a stale row index, including when the entry belongs to another month',
+  'bonus inspire-names-a-new-pax':
+    'an Inspire entry may name a new PAX instead of giving a link; the name must be signed up for the activity month or the next, be new, not be the claimant, and not already be claimed by them in any month — each refusal says which rule failed (F3Go30-5dt9)',
+  'bonus inspire-name-counts-in-sheet':
+    'an accepted PAX name is Complete by the Bonus Tracker formula and moves the sheet score and dashboard by one point, under the weekly cap (F3Go30-5dt9)',
   'bonus live-add-and-edit-via-ui':
     'adding then editing a bonus entry through the settings-menu UI actually appends and updates a durable Bonus Tracker row, reflected back in the bonus list (F3Go30-y8j7.1)',
 

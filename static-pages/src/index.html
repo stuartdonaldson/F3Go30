@@ -622,7 +622,8 @@
         <dt>How do Bonus Points work?</dt>
         <dd>Log EHing an FNG, a Fellowship moment, taking a Q, or an Inspire moment from the
           Bonus Points screen (Menu &rarr; Log Bonus Points). EHing FNG, Q Point, and Inspire
-          each need a Slack link as evidence before they count.</dd>
+          each need a Slack link as evidence before they count. Bringing a new PAX into Go30 also
+          counts as Inspire: enter his F3 name in place of the link.</dd>
         <dt>Can I change my team after signing up?</dt>
         <dd>Yes — update it from the signup flow at any time; teams are just a shared name,
           not a fixed roster.</dd>
@@ -1022,7 +1023,7 @@
 </ol>
 
 <p class="how-section-head">BONUS POINTS</p>
-<p style="margin:0 0 14px;">Beyond your daily challenge, log EHing an FNG, a Fellowship moment, taking a Q, or an Inspire moment for extra points — EHing an FNG counts most. Add these from the check-in page's Bonus Points section, or directly in the Bonus Tracker sheet. EHing FNG, Q Point, and Inspire need a link to Slack as evidence before they count.</p>
+<p style="margin:0 0 14px;">Beyond your daily challenge, log EHing an FNG, a Fellowship moment, taking a Q, or an Inspire moment for extra points — EHing an FNG counts most. Add these from the check-in page's Bonus Points section, or directly in the Bonus Tracker sheet. EHing FNG, Q Point, and Inspire need a link to Slack as evidence before they count. Bringing a new PAX into Go30 also counts as Inspire — enter his F3 name in place of the link.</p>
 
 <p class="how-section-head">STRENGTH IN NUMBERS</p>
 <p style="margin:0;">You can go it alone — but you won't go as far. Team up with 3–5 fellow HIMs who share your drive, usually grouped by AO since Shieldlock works best with proximity, and let them help you stay accountable. Joining a team is optional but highly encouraged — you can also participate solo.</p>
@@ -1160,6 +1161,8 @@
         <textarea id="bonusMessage" rows="3" placeholder="What happened?"></textarea>
         <label class="field-label" id="bonusLinkLabel">Slack Link</label>
         <input type="text" id="bonusLink" placeholder="https://...slack.com/...">
+        <datalist id="bonusPaxNames"></datalist>
+        <p id="bonusLinkHelp" class="muted hidden" style="margin:6px 0 12px;">Brought someone new into Go30? Enter his F3 name instead of a link. He must be signed up for the month of the activity or the next month, and be new to Go30.</p>
         <div id="bonusFormError" class="error-text hidden"></div>
         <button class="primary" id="bonusSaveBtn">Save</button>
         <button class="secondary" id="bonusCancelBtn">Cancel</button>
@@ -1938,7 +1941,7 @@
         return parsed.json;
       }).then(function(json) {
         settlePiggybackTelemetry_(carried, json); // ok:false still acks
-        if (!json.ok) throw Object.assign(new Error(json.error || 'Server reported an error with no detail'), echoKeyInfo_);
+        if (!json.ok) throw Object.assign(new Error(json.error || 'Server reported an error with no detail'), json.reason ? { reason: json.reason } : null, echoKeyInfo_);
         return json;
       }).then(function(json) {
         // F3Go30-f1cr: capturing an 'echoKey' sample on EVERY successful round trip (as this used
@@ -6163,6 +6166,10 @@
     return !!(BONUS_TYPE_RULES_[type] && BONUS_TYPE_RULES_[type].requiresLink);
   }
 
+  function bonusTypeAcceptsPaxName_(type) {
+    return !!(BONUS_TYPE_RULES_[type] && BONUS_TYPE_RULES_[type].acceptsPaxName);
+  }
+
   /** Bonus Points' own month nav state (F3Go30-5ire) — deliberately separate from
    * state.viewDate (the check-in day-nav's view date), which the bonus page previously borrowed
    * and which has nothing to do with which month a PAX wants to review/edit bonus entries for. */
@@ -6338,7 +6345,37 @@
 
   function updateBonusLinkVisibility_() {
     var required = bonusTypeRequiresLink_($('bonusType').value);
-    $('bonusLinkLabel').textContent = required ? 'Slack Link (required)' : 'Slack Link (optional)';
+    var acceptsName = bonusTypeAcceptsPaxName_($('bonusType').value);
+    $('bonusLinkLabel').textContent = acceptsName ? 'Slack Link or new PAX’s F3 name (required)'
+      : (required ? 'Slack Link (required)' : 'Slack Link (optional)');
+    $('bonusLink').placeholder = acceptsName ? 'https://... or F3 name' : 'https://...slack.com/...';
+    $('bonusLinkHelp').classList.toggle('hidden', !acceptsName);
+    if (acceptsName) {
+      fillBonusPaxNames_();
+      $('bonusLink').setAttribute('list', 'bonusPaxNames');
+    } else {
+      $('bonusLink').removeAttribute('list');
+    }
+  }
+
+  /** Suggests names for the Inspire "new PAX" option from the team boards already loaded — spelling
+   * help only, at no extra request. It can't know who is new, and lacks anyone signed up only for a
+   * month not yet viewed; the server decides. */
+  function fillBonusPaxNames_() {
+    var names = {};
+    Object.keys(state.board).forEach(function(monthKey) {
+      var rec = boardRecord_(monthKey, 'dashboard');
+      (rec ? rec.paxBoard : []).forEach(function(group) {
+        (group.members || []).forEach(function(m) { if (m.name && m.name !== state.f3Name) names[m.name] = true; });
+      });
+    });
+    var list = $('bonusPaxNames');
+    list.innerHTML = '';
+    Object.keys(names).sort().forEach(function(name) {
+      var opt = document.createElement('option');
+      opt.value = name;
+      list.appendChild(opt);
+    });
   }
 
   $('bonusType').addEventListener('change', updateBonusLinkVisibility_);
@@ -6380,6 +6417,11 @@
     message_required: 'Please enter an activity description.',
     link_required: 'This bonus type needs a Slack link before it counts.',
     invalid_link: 'That doesn’t look like a valid link (must start with http:// or https://).',
+    // F3Go30-5dt9: a rejected PAX name arrives as invalid_link plus one of these as `reason`.
+    pax_is_self: 'You can’t name yourself — enter the F3 name of the PAX you brought into Go30, or a Slack link.',
+    pax_not_signed_up: 'No PAX by that name is signed up for the month of this activity or the next month. Check the spelling, or use a full link starting with https://.',
+    pax_not_new: 'That PAX isn’t new to Go30 — he first signed up earlier than the month before this activity. Use a Slack link instead.',
+    pax_already_claimed: 'You already have an Inspire entry for that PAX — each PAX counts once for you.',
     not_found: 'That entry could not be found — please refresh and try again.',
     locked: 'Bonus Tracker is busy right now — please try again in a moment.',
     bonus_sheet_full: 'This month’s Bonus Tracker is full — please contact your Q.',
@@ -6485,7 +6527,7 @@
         throw err;
       })
       .catch(function(err) {
-        var msg = BONUS_ERROR_TEXT_[err && err.message] || null;
+        var msg = BONUS_ERROR_TEXT_[err && err.reason] || BONUS_ERROR_TEXT_[err && err.message] || null;
         if (msg) {
           $('bonusFormError').textContent = msg;
           $('bonusFormError').classList.remove('hidden');

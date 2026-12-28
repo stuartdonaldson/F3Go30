@@ -63,8 +63,9 @@ const {
 (function testBonusTypeClientRulesShape() {
   var rules = bonusTypeClientRules_();
   assert.deepEqual(Object.keys(rules).sort(), ['EHing FNG', 'Fellowship', 'Inspire', 'Q Point'].sort());
-  assert.deepEqual(rules['Fellowship'], { multiplier: 1, requiresLink: false });
-  assert.deepEqual(rules['EHing FNG'], { multiplier: 5, requiresLink: true });
+  assert.deepEqual(rules['Fellowship'], { multiplier: 1, requiresLink: false, acceptsPaxName: false });
+  assert.deepEqual(rules['EHing FNG'], { multiplier: 5, requiresLink: true, acceptsPaxName: false });
+  assert.deepEqual(rules['Inspire'], { multiplier: 1, requiresLink: true, acceptsPaxName: true });
 })();
 
 (function testBonusTypeDisplayListMatchesRegistryOrder() {

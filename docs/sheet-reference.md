@@ -91,7 +91,7 @@ PAX submit bonus entries directly into this sheet (rows 2 onward). Each row is o
 | F | Type | Bonus type selected from dropdown: EHing FNG, Fellowship, Q Point, Inspire |
 | G | When | Date the activity occurred |
 | H | What/Where/Who | Free-text description of the activity |
-| I | Slack Link | Required for some bonus types — a link to the backblast, Slack post, or evidence |
+| I | Slack Link | Required for some bonus types — a link to the backblast, Slack post, or evidence. For Inspire, the web app also accepts the F3 name of a new PAX here |
 
 **Auto-calculated hidden columns**
 
@@ -111,7 +111,7 @@ Columns B, C, D, E are hidden from PAX view but drive all Tracker scoring:
 | EHing FNG | 5 | Yes | No (uncapped) | Must provide a Slack link as evidence. Can claim multiple per week — every FNG you bring earns 5 points, as long as each entry's Slack Link differs from every other entry for that PAX/period (see column C above). |
 | Fellowship | 1 | No | Yes | No evidence link needed. Capped — one per period maximum (enforced by the capped/uncapped logic). |
 | Q Point | 1 | Yes | Yes | Must provide a link to the backblast for the Q you led. One Q per week maximum. |
-| Inspire | 1 | Yes | Yes | Must provide a link to a post or share. Capped per period. |
+| Inspire | 1 | Yes | Yes | Must provide a link to a post or share, or the F3 name of a new PAX brought into Go30. Capped per period. |
 
 **How bonus points flow to the Tracker**
 
@@ -141,6 +141,13 @@ scores the same as a manually typed one. The
 link-required rule (EHing FNG/Q Point/Inspire yes, Fellowship no) is enforced both client- and
 server-side, mirroring the Complete-formula logic above — there's no live Controls-sheet column
 for that flag, so `bonusWebapp.js`'s `BONUS_TYPE_RULES_` is a manual mirror kept in sync by hand.
+
+**Naming a new PAX on an Inspire entry (F3Go30-5dt9).** The name is stored in column I as typed.
+Column E only tests whether I is blank, so a name counts exactly like a link and the sheet needs no
+change. The web app checks the name once, when it writes the entry (`rejectBonusPaxName_`): signed
+up for the activity's month or the next, first Go30 month (per PaxDB) no earlier than the month
+before the activity, not the claimant, and not already claimed by the same claimant. Scoring never
+looks the name up. A name typed straight into the sheet is not checked.
 
 ---
 
