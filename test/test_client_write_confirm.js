@@ -23,7 +23,7 @@ function makeHarness_(opts) {
   opts = opts || {};
   var src = readStaticPage_();
   // bonusFormGen_ / BONUS_ERROR_TEXT_ are file-level vars the extracted bonus functions close over.
-  var body = 'var bonusFormGen_ = 0; var BONUS_ERROR_TEXT_ = { locked: "Bonus Tracker is busy right now" };\n' +
+  var body = 'var bonusFormGen_ = 0; var BONUS_ERROR_TEXT_ = { locked: "Bonus Tracker is busy right now", invalid_link: "bad link", pax_not_new: "not new" };\n' +
     extractFunction_(src, 'hashString_') + '\n' + extractTransportBlock_(src) + '\n' +
     CHECKIN_FUNCTIONS_.map(function(n) { return extractFunction_(src, n); }).join('\n');
 
@@ -561,6 +561,16 @@ async function testBonusServerAnsweredErrorStaysInlineAndNeverConfirms_() {
   assert.equal(h.errorRecords().length, 0);
 }
 
+async function testBonusRejectedPaxNameShowsWhichRuleFailed_() {
+  // F3Go30-5dt9: `reason` wins over the generic key older clients show.
+  var h = makeHarness_({ fetchImpl: function() { return json_({ ok: false, error: 'invalid_link', reason: 'pax_not_new' }); } });
+  h.el('bonusType').value = 'Inspire'; h.el('bonusWhen').value = '2026-12-28'; h.el('bonusMessage').value = 'm'; h.el('bonusLink').value = 'Sparky';
+  h.submitBonusSave_(makeBtn_());
+  await settle_(h);
+  assert.equal(h.el('bonusFormError').textContent, 'not new');
+  assert.equal(h.el('apiErrorBanner').hidden, true);
+}
+
 (async function main() {
   var tests = [
     testLanded_, testMissing_, testLostProbesThenLanded_, testAttemptCapIsUnknownNeverMissing_, testDeadlineIsUnknown_,
@@ -576,6 +586,7 @@ async function testBonusServerAnsweredErrorStaysInlineAndNeverConfirms_() {
     testBonusMissingShowsTodaysBanner_, testBonusUnknownWhenEveryProbeLost_,
     testBonusPredicateRejectsSameDaySameTypeDifferentMessage_, testBonusSupersededDoesNotCloseNewerForm_,
     testBonusButtonStaysLoadingUntilConfirmed_, testBonusServerAnsweredErrorStaysInlineAndNeverConfirms_,
+    testBonusRejectedPaxNameShowsWhichRuleFailed_,
   ];
   for (var i = 0; i < tests.length; i++) {
     try { await tests[i](); } catch (e) { console.error('FAIL ' + tests[i].name); throw e; }

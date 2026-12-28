@@ -24,6 +24,8 @@
  *   from pillKey, which also doubles as an object key and CSS class name.
  * @property {number} multiplier Points awarded per counted entry.
  * @property {boolean} requiresLink Whether a Slack link is required for the entry to be "Complete".
+ * @property {boolean=} acceptsPaxName Whether the link may instead be a new PAX's F3 name
+ *   (F3Go30-5dt9). Same sheet cell either way; bonusWebapp.js checks the name on write.
  * @property {boolean} weeklyCap Whether this type counts at most once per Sun-Sat period,
  *   regardless of how many complete entries land in it.
  */
@@ -36,7 +38,7 @@
 var BONUS_TYPE_DEFS_ = [
   { name: 'Fellowship', pillKey: 'fe', label: 'FE', multiplier: 1, requiresLink: false, weeklyCap: true },
   { name: 'Q Point', pillKey: 'q', label: 'Q', multiplier: 1, requiresLink: true, weeklyCap: true },
-  { name: 'Inspire', pillKey: 'ins', label: 'Ins', multiplier: 1, requiresLink: true, weeklyCap: true },
+  { name: 'Inspire', pillKey: 'ins', label: 'Ins', multiplier: 1, requiresLink: true, acceptsPaxName: true, weeklyCap: true },
   { name: 'EHing FNG', pillKey: 'eh', label: 'EH', multiplier: 5, requiresLink: true, weeklyCap: false },
 ];
 
@@ -76,15 +78,16 @@ function bonusTypePillKey_(name) {
 }
 
 /**
- * {typeName: {multiplier, requiresLink}} — the shape the check-in client's BONUS_TYPE_RULES_ has
- * always been sent as (the dashboard/monthGrid JSON payload's bonusTypeRules/bonusTypes field,
- * static-pages/src/index.html), kept identical here so the client needs no changes.
- * @returns {Object<string,{multiplier:number,requiresLink:boolean}>}
+ * {typeName: {multiplier, requiresLink, acceptsPaxName}} — the check-in client's
+ * BONUS_TYPE_RULES_ (the dashboard/monthGrid JSON payload's bonusTypeRules/bonusTypes field,
+ * static-pages/src/index.html). Fields may be added, never renamed or removed: installed clients
+ * read this shape.
+ * @returns {Object<string,{multiplier:number,requiresLink:boolean,acceptsPaxName:boolean}>}
  */
 function bonusTypeClientRules_() {
   var out = {};
   BONUS_TYPE_DEFS_.forEach(function(def) {
-    out[def.name] = { multiplier: def.multiplier, requiresLink: def.requiresLink };
+    out[def.name] = { multiplier: def.multiplier, requiresLink: def.requiresLink, acceptsPaxName: !!def.acceptsPaxName };
   });
   return out;
 }

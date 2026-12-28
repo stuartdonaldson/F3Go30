@@ -16,10 +16,25 @@
  * (TTL 6h, the CacheService cap). The earlier whole-blob Script Property ({id: ts}, 2-day window)
  * was read-modify-written per request, so concurrent requests raced it and duplicates got through.
  * The generic loadDedupeSeenIds_/saveDedupeSeenIds_ store below stays for siteFeedback.js.
+ *
+ * F3Go30-5c2a.16: the 6h cache window is far shorter than the client queue's 7-day record life
+ * (CLIENT_TELEMETRY_QUEUE_MAX_AGE_MS_), and ~95% of the duplicate PROD rows arrived 6h-7d after the
+ * first. So the cache is only the fast path; a second store keeps ids for
+ * CLIENT_TELEMETRY_LONG_DEDUPE_DAYS_. It is PropertiesService.getUserProperties(), sharded
+ * by id into CLIENT_TELEMETRY_LONG_SHARDS_ property values of {idPrefix: isoMinute} (under the 9KB
+ * value cap; ~350 ids/day => ~4KB each). It deliberately is NOT ScriptProperties: that store is read
+ * whole by getScriptPropertiesSnapshot_ on every request, so ~100KB of dedupe ids there would tax
+ * every dashboard load. Writes are read-modify-write and may race; a lost write only lets one
+ * duplicate through, same best-effort contract as the cache.
  */
 
 var CLIENT_TELEMETRY_DEDUPE_TTL_SECONDS_ = 6 * 60 * 60;
 var CLIENT_TELEMETRY_DEDUPE_KEY_PREFIX_ = 'ctlSeen:';
+var CLIENT_TELEMETRY_LONG_DEDUPE_DAYS_ = 8;   // client queue keeps records 7 days; +1 day margin
+var CLIENT_TELEMETRY_LONG_SHARDS_ = 32;
+var CLIENT_TELEMETRY_LONG_PREFIX_ = 'ctlSeenLong:';
+var CLIENT_TELEMETRY_LONG_ID_CHARS_ = 16;      // 13 hex digits of a UUID: collisions negligible at ~3k ids
+var CLIENT_TELEMETRY_LONG_MAX_CHARS_ = 8500;   // PropertiesService value cap is 9KB
 var CLIENT_TELEMETRY_BATCH_MAX_ = 25; // defensive cap independent of the client's own queue cap
 
 var gasRequire_ = (typeof require === 'function') ? require('./GasRequire.js').gasRequire_ : globalThis.gasRequire_;
@@ -34,9 +49,9 @@ var maskPiiForLog_ctl_ = clientTelemetryGasLoggerModule_.maskPiiForLog_;
  * dashboardWebapp.js) doesn't hand-roll a second dedupe store — same file header reasoning for
  * PropertiesService over CacheService (6h TTL cap) applies to any caller.
  */
-function loadDedupeSeenIds_(propertyKey) {
+function loadDedupeSeenIds_(propertyKey, props) {
   try {
-    var raw = PropertiesService.getScriptProperties().getProperty(propertyKey);
+    var raw = (props || PropertiesService.getScriptProperties()).getProperty(propertyKey);
     return raw ? JSON.parse(raw) : {};
   } catch (e) {
     return {};
@@ -52,9 +67,9 @@ function scriptProps_ctl_() {
   return scriptPropertiesModule_ctl_ ? scriptPropertiesModule_ctl_.scriptPropertiesStore_() : scriptPropertiesStore_();
 }
 
-function saveDedupeSeenIds_(propertyKey, map) {
+function saveDedupeSeenIds_(propertyKey, map, props) {
   try {
-    scriptProps_ctl_().setProperty(propertyKey, JSON.stringify(map));
+    (props || scriptProps_ctl_()).setProperty(propertyKey, JSON.stringify(map));
   } catch (e) { /* best-effort — a lost write only costs one dedupe window's worth of re-processing */ }
 }
 
@@ -72,6 +87,34 @@ function pruneDedupeSeenIds_(map, windowDays, nowMs) {
 
 function clientTelemetryDedupeKey_(id) {
   return CLIENT_TELEMETRY_DEDUPE_KEY_PREFIX_ + String(id).slice(0, 200); // CacheService keys cap at 250 chars
+}
+
+function clientTelemetryLongId_(id) { return String(id).slice(0, CLIENT_TELEMETRY_LONG_ID_CHARS_); }
+
+function clientTelemetryLongShardKey_(longId) {
+  var h = 0;
+  for (var i = 0; i < longId.length; i++) h = (h * 31 + longId.charCodeAt(i)) % 1000003;
+  return CLIENT_TELEMETRY_LONG_PREFIX_ + (h % CLIENT_TELEMETRY_LONG_SHARDS_);
+}
+
+/** Loads each touched shard (pruned to the window) for these ids: {shardKey: {longId: iso}}. */
+function loadClientTelemetryLongShards_(props, ids, nowMs) {
+  var shards = {};
+  ids.forEach(function(id) {
+    var key = clientTelemetryLongShardKey_(clientTelemetryLongId_(id));
+    if (!shards[key]) shards[key] = pruneDedupeSeenIds_(loadDedupeSeenIds_(key, props), CLIENT_TELEMETRY_LONG_DEDUPE_DAYS_, nowMs);
+  });
+  return shards;
+}
+
+/** Drops the oldest entries until the serialized shard fits one property value. */
+function capClientTelemetryShard_(map) {
+  var ids = Object.keys(map);
+  if (JSON.stringify(map).length <= CLIENT_TELEMETRY_LONG_MAX_CHARS_) return map;
+  ids.sort(function(a, b) { return Date.parse(map[a]) - Date.parse(map[b]); });
+  var out = Object.assign({}, map);
+  while (ids.length && JSON.stringify(out).length > CLIENT_TELEMETRY_LONG_MAX_CHARS_) delete out[ids.shift()];
+  return out;
 }
 
 /**
@@ -94,24 +137,41 @@ function handleClientTelemetryBatch_(records, context) {
     var keys = list.filter(function(rec) { return rec && rec.id; }).map(function(rec) { return clientTelemetryDedupeKey_(rec.id); });
     seen = (keys.length && cache.getAll(keys)) || {};
   } catch (e) { cache = null; seen = {}; }
+  // Long-window store: consulted only for ids the cache did not already vouch for.
+  var nowMs = Date.now();
+  var longProps = null, shards = {};
+  try {
+    longProps = PropertiesService.getUserProperties();
+    var uncached = list.filter(function(rec) { return rec && rec.id && !seen[clientTelemetryDedupeKey_(rec.id)]; });
+    if (uncached.length) shards = loadClientTelemetryLongShards_(longProps, uncached.map(function(r) { return r.id; }), nowMs);
+  } catch (e) { longProps = null; shards = {}; }
+  var touchedShards = {};
+  var nowIso = new Date(nowMs).toISOString().slice(0, 16) + 'Z';   // minute precision keeps entries short
   var logged = 0, skipped = 0;
   var ackIds = [];
   var toPut = {};
   list.forEach(function(rec) {
     if (!rec || !rec.id) { skipped++; return; }
     var key = clientTelemetryDedupeKey_(rec.id);
-    if (seen[key] || toPut[key]) { skipped++; ackIds.push(String(rec.id)); return; }
+    var longId = clientTelemetryLongId_(rec.id);
+    var shardKey = clientTelemetryLongShardKey_(longId);
+    var shard = shards[shardKey];
+    if (seen[key] || toPut[key] || (shard && shard[longId])) { skipped++; ackIds.push(String(rec.id)); return; }
     var data = Object.assign({}, rec, context || {});
     // PAX identity: mask like every other GasLogger entry (file header PII rule) — f3Name is the
     // one PII-shaped field a captured record can carry (F3Go30-xyri addendum #2).
     if (data.f3Name && maskPiiForLog_ctl_) data.f3Name = maskPiiForLog_ctl_(data.f3Name);
     GasLogger.log('clientTelemetry', data);
     toPut[key] = '1';
+    if (longProps && shard) { shard[longId] = nowIso; touchedShards[shardKey] = true; }
     ackIds.push(String(rec.id));
     logged++;
   });
   if (cache && Object.keys(toPut).length) {
     try { cache.putAll(toPut, CLIENT_TELEMETRY_DEDUPE_TTL_SECONDS_); } catch (e) { /* best-effort: costs one re-log at most */ }
+  }
+  if (longProps) {
+    Object.keys(touchedShards).forEach(function(k) { saveDedupeSeenIds_(k, capClientTelemetryShard_(shards[k]), longProps); });
   }
   return { logged: logged, skipped: skipped, ackIds: ackIds };
 }

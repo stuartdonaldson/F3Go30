@@ -98,7 +98,7 @@ METRIC_FILTERS = {
     "reconnectFailedPct": "name == 'clientTelemetry' and kind == 'reconnectPoll' and outcome == 'failed'",
     "affectedPct": "name == 'clientTelemetry' and kind in ('error', 'lostResponse')",
 }
-CLIENT_COUNT_FIELDS = ("posts", "err", "lost", "lostTimeout", "reconnectFailed", "users", "affected")
+CLIENT_COUNT_FIELDS = ("posts", "err", "lost", "lostTimeout", "hidden", "reconnectFailed", "users", "affected")
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _TOOL = "/mnt/c/dev/venvs/uv1/bin/python tools/query_axiom.py"
@@ -584,6 +584,15 @@ _EVENT_KEY = "CASE WHEN COALESCE(kind, '') = '' THEN name ELSE name || ':' || ki
 _FAILURE = "(kind IN ('error', 'lostResponse') OR (kind = 'reconnectPoll' AND outcome = 'failed'))"
 _LOGIN = "name = 'checkinWebapp.identify.result'"
 # When an event happened: a clientTelemetry row's own capture time (ts), else its arrival (_time).
+# Frozen-page artifact (F3Go30-5c2a.20): a lost response whose wait spanned the page being hidden is
+# kind 'hiddenAttempt', not a loss. Rows written before that kind existed carry ctx.spannedHidden on
+# kind 'lostResponse'; reclassify them so old and new rows count alike.
+_CLASSIFIED_KIND = ("CASE WHEN name = 'clientTelemetry' AND kind = 'lostResponse' "
+                    "AND json_extract_string(data, '$.ctx.spannedHidden') = 'true' "
+                    "THEN 'hiddenAttempt' ELSE kind END")
+# Deduped (one row per client record id, axiom_store events_dedup) and kind-classified events: the
+# one source every clientTelemetry-derived count reads.
+_EVENTS_SQL = f"SELECT * REPLACE ({_CLASSIFIED_KIND} AS kind) FROM events_dedup"
 _OCCURRED = ("CASE WHEN name = 'clientTelemetry' THEN COALESCE("
              "TRY_CAST(json_extract_string(data, '$.ts') AS TIMESTAMPTZ), _time) ELSE _time END")
 
@@ -615,6 +624,7 @@ def _client_sql(dim):
             "count(*) FILTER (WHERE kind = 'lostResponse') AS lost, "
             "count(*) FILTER (WHERE kind = 'lostResponse' "
             "AND json_extract_string(data, '$.ctx.mode') = 'timeout') AS lostTimeout, "
+            "count(*) FILTER (WHERE kind = 'hiddenAttempt') AS hidden, "
             "count(*) FILTER (WHERE kind = 'reconnectPoll' AND outcome = 'failed') AS reconnectFailed, "
             "count(DISTINCT f3Name) FILTER (WHERE name = 'clientTelemetry') AS users, "
             f"count(DISTINCT f3Name) FILTER (WHERE name = 'clientTelemetry' AND {_FAILURE}) AS affected, "
@@ -628,7 +638,7 @@ def _events_by(con, env, start, end, bucket_raw, bucket_td):
     return axiom_store.rows(con, f"""
         SELECT key, wk, sum(n)::BIGINT AS n FROM (
           SELECT {_EVENT_KEY} AS key, {bucket_raw} AS wk, count(*) AS n
-            FROM events WHERE env = ? AND _time >= ? AND _time < ? GROUP BY 1, 2
+            FROM ({_EVENTS_SQL}) WHERE env = ? AND _time >= ? AND _time < ? GROUP BY 1, 2
           UNION ALL
           SELECT {_EVENT_KEY} AS key, {bucket_td} AS wk, sum(n) AS n
             FROM timing_daily WHERE env = ? AND day >= CAST(? AS DATE) AND day <= CAST(? AS DATE)
@@ -638,7 +648,7 @@ def _events_by(con, env, start, end, bucket_raw, bucket_td):
 def _window_table(con, env, start, end, view="w"):
     """Temp table `view` = env's events with _OCCURRED as _time, inside [start, end)."""
     con.execute(f"CREATE OR REPLACE TEMP TABLE {view} AS SELECT * REPLACE ({_OCCURRED} AS _time) "
-                f"FROM events WHERE env = ? AND {_OCCURRED} >= ? AND {_OCCURRED} < ?", [env, start, end])
+                f"FROM ({_EVENTS_SQL}) WHERE env = ? AND {_OCCURRED} >= ? AND {_OCCURRED} < ?", [env, start, end])
 
 
 def fetch(con, env, start, end) -> dict:
@@ -831,6 +841,9 @@ def _apl_xyz(field):
 _APL_EVENT_KEY = "key = iff(isempty(kind), name, strcat(name, ':', kind))"
 _APL_FAILURE = "(kind == 'error' or kind == 'lostResponse' or (kind == 'reconnectPoll' and outcome == 'failed'))"
 # APL twin of _OCCURRED: place clientTelemetry rows by their capture time (ts), not arrival.
+# APL twin of _CLASSIFIED_KIND. The live path cannot dedupe by data.id; use the store for that.
+_APL_KIND = ("| extend kind = iff(name == 'clientTelemetry' and kind == 'lostResponse' "
+             "and tostring(ctx.spannedHidden) == 'true', 'hiddenAttempt', kind)")
 _APL_OCCURRED = "| extend _time = iff(name == 'clientTelemetry' and isnotempty(ts), todatetime(ts), _time)"
 
 
@@ -858,8 +871,9 @@ def _latency_apl(dim):
 
 def _client_apl(dim):
     return ("| where name == 'doPost' or name == 'clientTelemetry'"
-            f" {_APL_OCCURRED} | extend period = {dim}"
+            f" {_APL_KIND} {_APL_OCCURRED} | extend period = {dim}"
             " | summarize posts = countif(name == 'doPost'),"
+            " hidden = countif(kind == 'hiddenAttempt'),"
             " err = countif(kind == 'error'), lost = countif(kind == 'lostResponse'),"
             " lostTimeout = countif(kind == 'lostResponse' and tostring(ctx.mode) == 'timeout'),"
             " reconnectFailed = countif(kind == 'reconnectPoll' and outcome == 'failed'),"
@@ -1078,6 +1092,7 @@ VERSION_LIFE_COLUMNS = [("First", "row", _first_cell), ("Mostly gone", "row", _g
 CLIENT_COLUMNS = [
     ("Requests", "n", "posts"), ("Errors", "rate", ("err", "errPct")),
     ("Lost", "rate", ("lost", "lostPct")), ("Timed out", "rate", ("lostTimeout", "lostTimeoutPct")),
+    ("Hidden (not a loss)", "n", "hidden"),
     ("Reconnect failed", "rate", ("reconnectFailed", "reconnectFailedPct")),
     ("Users", "n", "users"), ("Users w/ failure", "rate", ("affected", "affectedPct")),
 ]
@@ -1200,15 +1215,15 @@ def _server_md(rows, scope):
 def _client_md(rows, scope):
     life = scope == "version"
     head = ("| Period " + ("| First | Mostly gone " if life else "") + "| POSTs | Errors | Lost responses "
-            "| Lost (timeout) | Reconnect gave up | Active users | Users hit a failure |")
-    lines = [head, "|" + "---|" * (10 if life else 8)]
+            "| Lost (timeout) | Hidden (not a loss) | Reconnect gave up | Active users | Users hit a failure |")
+    lines = [head, "|" + "---|" * (11 if life else 9)]
     for r in rows:
         lines.append(
             f"| {_md_row_label(scope, r)} "
             + (f"| {_first_cell(r)} | {_gone_cell(r)} " if life else "")
             + f"| {r.get('posts') or 0} "
             f"| {_rate_cell(r, 'err', 'errPct')} | {_rate_cell(r, 'lost', 'lostPct')} "
-            f"| {_rate_cell(r, 'lostTimeout', 'lostTimeoutPct')} "
+            f"| {_rate_cell(r, 'lostTimeout', 'lostTimeoutPct')} | {r.get('hidden') or 0} "
             f"| {_rate_cell(r, 'reconnectFailed', 'reconnectFailedPct')} | {r.get('users') or 0} "
             f"| {_rate_cell(r, 'affected', 'affectedPct', 'users')} |")
     return "\n".join(lines)

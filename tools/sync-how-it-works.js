@@ -3,7 +3,8 @@
  * Syncs the "How it Works" content (F3Go30-e3co) from its single canonical source,
  * docs/Go30-Intro.md, out to every place it's duplicated:
  *   - static-pages/src/index.html's #howBody panel (in place)
- *   - static-pages/src/how-it-works.html (a standalone page, no SIT/PROD split — see its own
+ *   - static-pages/src/how-it-works.html (a standalone page, which also carries the
+ *     HOME-SCREEN-GUIDE block from the same file, F3Go30-h3xy; no SIT/PROD split — see its own
  *     header comment)
  *
  * DR-04 (2026-08-04, design-review-2026-08-04.md; F3Go30-wjpu) removed the GAS-rendered
@@ -35,16 +36,28 @@ const STATIC_PAGE_PATH = path.join(ROOT, 'static-pages', 'src', 'how-it-works.ht
 const START_MARKER = '<!-- HOW-IT-WORKS:START -->';
 const END_MARKER = '<!-- HOW-IT-WORKS:END -->';
 
-function extractFragment_(introMdContent) {
-  const startIdx = introMdContent.indexOf(START_MARKER);
-  const endIdx = introMdContent.indexOf(END_MARKER);
+const GUIDE_START_MARKER = '<!-- HOME-SCREEN-GUIDE:START -->';
+const GUIDE_END_MARKER = '<!-- HOME-SCREEN-GUIDE:END -->';
+
+function extractBetween_(content, startMarker, endMarker, label) {
+  const startIdx = content.indexOf(startMarker);
+  const endIdx = content.indexOf(endMarker);
   if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
     throw new Error(
-      `docs/Go30-Intro.md: HOW-IT-WORKS:START/END markers not found or out of order — ` +
-      `expected both "${START_MARKER}" and "${END_MARKER}"`
+      `docs/Go30-Intro.md: ${label} markers not found or out of order — ` +
+      `expected both "${startMarker}" and "${endMarker}"`
     );
   }
-  return introMdContent.slice(startIdx + START_MARKER.length, endIdx).trim();
+  return content.slice(startIdx + startMarker.length, endIdx).trim();
+}
+
+function extractFragment_(introMdContent) {
+  return extractBetween_(introMdContent, START_MARKER, END_MARKER, 'HOW-IT-WORKS:START/END');
+}
+
+// The standalone-page-only "Save Go30 to your home screen" guide (F3Go30-h3xy).
+function extractGuide_(introMdContent) {
+  return extractBetween_(introMdContent, GUIDE_START_MARKER, GUIDE_END_MARKER, 'HOME-SCREEN-GUIDE:START/END');
 }
 
 function replaceMarkers_(targetContent, fragment) {
@@ -60,7 +73,7 @@ function replaceMarkers_(targetContent, fragment) {
   return `${before}\n${fragment}\n${after}`;
 }
 
-function buildStandalonePage_(fragment) {
+function buildStandalonePage_(fragment, guide) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -83,7 +96,7 @@ function buildStandalonePage_(fragment) {
 <body>
 <main>
 <h1>Go30 — How it Works</h1>
-${fragment}
+${fragment}${guide ? `\n\n${guide}` : ''}
 </main>
 </body>
 </html>
@@ -93,6 +106,7 @@ ${fragment}
 function main() {
   const introMd = fs.readFileSync(INTRO_MD_PATH, 'utf8');
   const fragment = extractFragment_(introMd);
+  const guide = extractGuide_(introMd);
 
   const before = fs.readFileSync(PWA_INDEX_HTML_PATH, 'utf8');
   const after = replaceMarkers_(before, fragment);
@@ -104,7 +118,7 @@ function main() {
   }
 
   fs.mkdirSync(path.dirname(STATIC_PAGE_PATH), { recursive: true });
-  fs.writeFileSync(STATIC_PAGE_PATH, buildStandalonePage_(fragment), 'utf8');
+  fs.writeFileSync(STATIC_PAGE_PATH, buildStandalonePage_(fragment, guide), 'utf8');
   console.log(`wrote: ${path.relative(ROOT, STATIC_PAGE_PATH)}`);
 }
 
@@ -112,4 +126,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { extractFragment_, replaceMarkers_, buildStandalonePage_ };
+module.exports = { extractFragment_, extractGuide_, replaceMarkers_, buildStandalonePage_ };

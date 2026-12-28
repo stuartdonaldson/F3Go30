@@ -80,6 +80,32 @@ function testBuildStandalonePageWrapsFragment() {
   assert.ok(/<title>/i.test(page));
 }
 
+// F3Go30-h3xy: the sync must not drop the standalone-page-only home-screen guide.
+function testSyncKeepsHomeScreenGuideAndIsIdempotent() {
+  const { execFileSync } = require('child_process');
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.resolve(__dirname, '..');
+  const page = path.join(root, 'static-pages', 'src', 'how-it-works.html');
+  const index = path.join(root, 'static-pages', 'src', 'index.html');
+  const origPage = fs.readFileSync(page, 'utf8');
+  const origIndex = fs.readFileSync(index, 'utf8');
+  try {
+    const sync = () => execFileSync('node', [path.join(root, 'tools', 'sync-how-it-works.js')], { cwd: root, stdio: 'pipe' });
+    sync();
+    const once = fs.readFileSync(page, 'utf8');
+    assert.ok(once.includes('id="save-to-home-screen"'), 'guide section id survives sync');
+    assert.ok(once.includes('iPhone (Safari)') && once.includes('Android (Chrome)'), 'iPhone and Android steps survive');
+    assert.ok(once.includes('THE CORE MISSION'), 'shared fragment still present');
+    assert.ok(!fs.readFileSync(index, 'utf8').includes('id="save-to-home-screen"'), 'guide is standalone-page only, not in index.html');
+    sync();
+    assert.strictEqual(fs.readFileSync(page, 'utf8'), once, 'second sync is idempotent');
+  } finally {
+    fs.writeFileSync(page, origPage, 'utf8');
+    fs.writeFileSync(index, origIndex, 'utf8');
+  }
+}
+
 function run() {
   const tests = [
     testExtractFragmentPullsContentBetweenMarkers,
@@ -89,6 +115,7 @@ function run() {
     testReplaceMarkersIsIdempotent,
     testReplaceMarkersThrowsWhenTargetHasNoMarkers,
     testBuildStandalonePageWrapsFragment,
+    testSyncKeepsHomeScreenGuideAndIsIdempotent,
   ];
   for (const test of tests) {
     test();

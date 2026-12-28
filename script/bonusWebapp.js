@@ -25,7 +25,7 @@ var bonusWebappBonusTypesModule_ = gasRequire_('./BonusTypes.js', ['bonusTypeDef
 var bonusTypeDef_bw_ = bonusWebappBonusTypesModule_.bonusTypeDef_;
 var bonusTypeClientRules_bw_ = bonusWebappBonusTypesModule_.bonusTypeClientRules_;
 
-/** {typeName: {multiplier, requiresLink}} — kept as a plain object (not a function call) since
+/** {typeName: {multiplier, requiresLink, acceptsPaxName}} — kept as a plain object (not a function call) since
  *  this is also what's sent to the check-in client as-is (static-pages/src/index.html's
  *  bonusTypeRules/bonusTypes JSON field). */
 var BONUS_TYPE_RULES_ = bonusTypeClientRules_bw_();
@@ -63,12 +63,27 @@ function formatBonusDateLocal_(d) {
 }
 
 /**
+ * The F3 name an entry gives in place of a link, or '' when it gives a link, nothing, or its type
+ * doesn't accept a name. Text starting "http:"/"https:" that isn't a usable link is a mistyped
+ * link, not somebody's name.
+ */
+function bonusPaxNameOf_(type, link) {
+  var def = bonusTypeDef_bw_(type);
+  var text = String(link || '').trim();
+  return def && def.acceptsPaxName && !/^https?:/i.test(text) ? text : '';
+}
+
+/**
  * Validates a bonus entry payload ({type, whenIso, message, link}) against BonusTypes.js's
  * registry. Pure — no Sheet access — so it's the single gate both the client (for instant
  * feedback, via BONUS_TYPE_RULES_ below) and the server (the real gate — never trust the
  * client's own validation) can share the same rules against, without duplicating the
  * link-required table in two places.
- * @returns {{ok:true}|{ok:false, error:string}}
+ *
+ * For a type that accepts a PAX name (F3Go30-5dt9), any non-link text is returned as `paxName`.
+ * Whether that name is allowed needs roster data, so it is NOT decided here: the caller must run
+ * checkBonusPaxName_ before writing (dashboardWebapp.js's rejectBonusPaxName_).
+ * @returns {{ok:true, paxName:(string|undefined)}|{ok:false, error:string}}
  */
 function validateBonusEntry_(payload) {
   var p = payload || {};
@@ -83,10 +98,99 @@ function validateBonusEntry_(payload) {
   if (def.requiresLink) {
     var link = String(p.link || '').trim();
     if (!link) return { ok: false, error: 'link_required' };
-    if (!BONUS_LINK_PATTERN_.test(link)) return { ok: false, error: 'invalid_link' };
+    if (!BONUS_LINK_PATTERN_.test(link)) {
+      var paxName = bonusPaxNameOf_(p.type, link);
+      return paxName ? { ok: true, paxName: paxName } : { ok: false, error: 'invalid_link' };
+    }
   }
 
   return { ok: true };
+}
+
+/**
+ * A rejected PAX name (F3Go30-5dt9). `error` stays 'invalid_link' because installed clients that
+ * predate the name option already show that inline; current clients read the additive `reason`.
+ */
+function bonusPaxNameRejection_(reason, claimantName) {
+  GasLogger.log('checkinWebapp.bonusPaxNameRejected', { f3Name: claimantName, error: reason });
+  return { ok: false, error: 'invalid_link', reason: reason };
+}
+
+/** Months since year 0 for a "YYYY-MM..." string, so month distance works across a year boundary. */
+function bonusMonthNumber_(iso) {
+  var parts = String(iso || '').split('-').map(Number);
+  return parts[0] * 12 + parts[1] - 1;
+}
+
+/**
+ * The roster rules for naming a new PAX (F3Go30-5dt9): not yourself; signed up for the activity's
+ * month or the next one; first Go30 month no earlier than the month before the activity. Measured
+ * from the activity date rather than today, so a December activity gets the same answer whether
+ * it is entered in December or January.
+ * @param {string} paxName
+ * @param {string} claimantName
+ * @param {string} whenIso Activity date.
+ * @param {Object<string, Object<string,string>>} monthsByName {nameNorm: {"YYYY-MM": sheetId}} —
+ *   dashboardIdentity.js's readPaxMonthsByName_.
+ * @returns {{ok:false, error:string, reason:string}|null} null when the name is allowed.
+ */
+function checkBonusPaxName_(paxName, claimantName, whenIso, monthsByName) {
+  var norm = paxCacheNormalizeName_bw_(paxName);
+  if (norm === paxCacheNormalizeName_bw_(claimantName)) return bonusPaxNameRejection_('pax_is_self', claimantName);
+  var activityMonth = bonusMonthNumber_(whenIso);
+  var months = Object.keys((monthsByName && monthsByName[norm]) || {}).map(bonusMonthNumber_);
+  var signedUp = months.some(function(m) { return m === activityMonth || m === activityMonth + 1; });
+  if (!signedUp) return bonusPaxNameRejection_('pax_not_signed_up', claimantName);
+  if (Math.min.apply(null, months) < activityMonth - 1) return bonusPaxNameRejection_('pax_not_new', claimantName);
+  return null;
+}
+
+/**
+ * The claimant's OTHER monthly trackers that could already hold a claim for this PAX. A valid claim
+ * needs the PAX signed up for the activity's month or the next, and new, which confines it to the
+ * months from one before to one after the PAX's first month — so at most two besides this one, not
+ * the claimant's whole history. Months the claimant isn't signed up for can't hold their entries,
+ * and months that haven't started can't hold an activity yet.
+ * @param {string} todayIso
+ * @returns {Array<string>} sheetIds
+ */
+function otherBonusClaimSheetIds_(paxName, claimantName, currentSheetId, todayIso, monthsByName) {
+  var paxMonths = Object.keys(monthsByName[paxCacheNormalizeName_bw_(paxName)] || {}).map(bonusMonthNumber_);
+  var first = Math.min.apply(null, paxMonths);
+  var claimantMonths = monthsByName[paxCacheNormalizeName_bw_(claimantName)] || {};
+  return Object.keys(claimantMonths).filter(function(monthKey) {
+    return Math.abs(bonusMonthNumber_(monthKey) - first) <= 1 &&
+      bonusMonthNumber_(monthKey) <= bonusMonthNumber_(todayIso) &&
+      claimantMonths[monthKey] !== currentSheetId;
+  }).map(function(monthKey) { return claimantMonths[monthKey]; });
+}
+
+/** True when this entry's evidence is the given PAX's name rather than a link. */
+function bonusEntryClaimsPax_(entry, paxName) {
+  var named = bonusPaxNameOf_(entry.type, entry.link);
+  return !!named && paxCacheNormalizeName_bw_(named) === paxCacheNormalizeName_bw_(paxName);
+}
+
+/**
+ * True when one PAX's entries already claim paxName, ignoring the entry being edited
+ * (`exceptSnapshot`, matched on content like findBonusRowByIdentity_).
+ */
+function hasBonusPaxClaim_(entries, paxName, exceptSnapshot) {
+  return entries.some(function(e) {
+    if (!bonusEntryClaimsPax_(e, paxName)) return false;
+    return !(exceptSnapshot && e.type === exceptSnapshot.type && e.whenIso === exceptSnapshot.whenIso &&
+      e.message === (exceptSnapshot.message || '') && e.link === String(exceptSnapshot.link || ''));
+  });
+}
+
+/**
+ * True when an edit leaves both the named PAX and the activity month alone. Nothing the name rules
+ * look at has changed, so it is neither re-checked nor re-paid for — fixing a typo in the message
+ * must not start failing because time has passed.
+ */
+function isBonusPaxNameUnchanged_(payload, originalSnapshot) {
+  return !!originalSnapshot && bonusEntryClaimsPax_(originalSnapshot, payload.link) &&
+    String(originalSnapshot.whenIso || '').slice(0, 7) === String(payload.whenIso || '').slice(0, 7);
 }
 
 /** Dates aren't JSON-safe — same convention as PaxCache.js's paxCacheSerializeRow_. */
@@ -98,7 +202,7 @@ function formatBonusRowForClient_(rowValues, rowIndex) {
     type: row[5] || '',   // F
     whenIso: when instanceof Date ? formatBonusDateLocal_(when) : (when || null),
     message: row[7] || '', // H
-    link: row[8] || '',    // I
+    link: row[8] === undefined || row[8] === null ? '' : String(row[8]), // I — Sheets stores an all-digit F3 name as a number
     complete: !!row[4],    // E
   };
 }
@@ -131,6 +235,8 @@ function bonusRowsCacheKey_(sheetId) {
  *
  * invalidateBonusEntriesCache_ clears this alongside the pill-shape cache on every write, so
  * staleness is bounded by "since the last write to this sheet," not by the TTL.
+ * @param {Sheet|function():Sheet} bonusSheet Pass a function to defer opening the spreadsheet to
+ *   a cache miss.
  */
 function getAllBonusRowsCached_(bonusSheet, sheetId) {
   var cache = CacheService.getScriptCache();
@@ -141,6 +247,8 @@ function getAllBonusRowsCached_(bonusSheet, sheetId) {
     try { return JSON.parse(cached); } catch (e) { /* corrupt — fall through to a fresh read */ }
   }
 
+  if (typeof bonusSheet === 'function') bonusSheet = bonusSheet();
+  if (!bonusSheet) return [];
   var lastRow = bonusSheet.getLastRow();
   var values = lastRow < 2 ? [] : bonusSheet.getRange(2, 1, lastRow - 1, BONUS_TRACKER_LAST_ENTERED_COL_).getValues();
   var rows = values.map(function(row, idx) {
@@ -441,6 +549,11 @@ function addBonusEntry_(bonusSheet, f3Name, payload) {
     var duplicateRow = findDuplicateBonusEntry_(bonusSheet, f3Name, sheetId, payload);
     if (duplicateRow) return { ok: true, rowIndex: duplicateRow, duplicate: true };
 
+    // Checked under the lock, after the replay check above: a retried add is still a success.
+    if (validation.paxName && hasBonusPaxClaim_(listBonusEntriesForPax_(bonusSheet, f3Name, sheetId), validation.paxName)) {
+      return bonusPaxNameRejection_('pax_already_claimed', f3Name);
+    }
+
     var nextRow = findNextBonusRow_(bonusSheet);
     if (!nextRow) return { ok: false, error: 'bonus_sheet_full' };
 
@@ -480,7 +593,7 @@ function findBonusRowByIdentity_(bonusSheet, f3Name, snapshot, rowIndexHint) {
     return formatted.type === snapshot.type
       && formatted.whenIso === snapshot.whenIso
       && formatted.message === (snapshot.message || '')
-      && formatted.link === (snapshot.link || '');
+      && formatted.link === String(snapshot.link || '');
   }
 
   var maxRows = bonusSheet.getMaxRows();
@@ -519,8 +632,14 @@ function editBonusEntry_(bonusSheet, f3Name, rowIndexHint, payload, originalSnap
     var rowIndex = findBonusRowByIdentity_(bonusSheet, f3Name, originalSnapshot, rowIndexHint);
     if (!rowIndex) return { ok: false, error: 'not_found' };
 
+    var sheetId = bonusSheet.getParent().getId();
+    if (validation.paxName && !isBonusPaxNameUnchanged_(payload, originalSnapshot) &&
+        hasBonusPaxClaim_(listBonusEntriesForPax_(bonusSheet, f3Name, sheetId), validation.paxName, originalSnapshot)) {
+      return bonusPaxNameRejection_('pax_already_claimed', f3Name);
+    }
+
     writeBonusEnteredColumns_(bonusSheet, rowIndex, f3Name, payload);
-    patchBonusCaches_(bonusSheet.getParent().getId(), 'edit', rowIndex, f3Name, buildBonusCacheShapes_(f3Name, rowIndex, payload), originalSnapshot);
+    patchBonusCaches_(sheetId, 'edit', rowIndex, f3Name, buildBonusCacheShapes_(f3Name, rowIndex, payload), originalSnapshot);
     return { ok: true, rowIndex: rowIndex };
   } finally {
     lock.releaseLock();
@@ -583,6 +702,11 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     BONUS_TYPE_RULES_: BONUS_TYPE_RULES_,
     validateBonusEntry_: validateBonusEntry_,
+    bonusPaxNameRejection_: bonusPaxNameRejection_,
+    checkBonusPaxName_: checkBonusPaxName_,
+    otherBonusClaimSheetIds_: otherBonusClaimSheetIds_,
+    hasBonusPaxClaim_: hasBonusPaxClaim_,
+    isBonusPaxNameUnchanged_: isBonusPaxNameUnchanged_,
     formatBonusRowForClient_: formatBonusRowForClient_,
     listBonusEntriesForPax_: listBonusEntriesForPax_,
     findNextBonusRow_: findNextBonusRow_,

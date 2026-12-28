@@ -26,7 +26,20 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
-_Nothing pending — everything below shipped in v2.6.10 (PROD)._
+- **Inspire: name the new PAX you brought into Go30** — an Inspire bonus now accepts a new PAX's F3 name in place of a Slack link. He must be signed up for the month of the activity or the next month and be new to Go30; you can claim each PAX once. Works on existing monthly trackers with no sheet changes (F3Go30-5dt9).
+- **Signed-up icon on the dashboard PAX board** — the small "signed up for next month" icon now also appears beside each name on the PAX board rows, not just the team tiles and scorecard ladder (F3Go30-iy5p).
+- **Month Progress tile opens the calendar** — tapping the dashboard's Month Progress tile opens the check-in month calendar.
+- **Solo reminder emails** — a PAX who is Solo or has no team now gets their own check-in reminder, addressed to them ("Hi <name>, you have not yet checked in…") instead of the team wording (F3Go30-0r48).
+- **Add to Home Screen, one nudge and a step-by-step guide** — a single shared nudge replaces the separate ones and links to a new "Save Go30 to your home screen" section in How it Works (iPhone/Safari and Android/Chrome steps); the sign-up and reminder emails link to it too (F3Go30-b8zp, F3Go30-h3xy).
+- **Fewer false "Couldn't reach the server" errors after returning to the app** — a request in progress when the app was backgrounded or the phone locked is no longer cancelled by the app itself on resume (F3Go30-5c2a.20).
+- **Bonus add and edit confirm after a dropped connection** — a bonus add or edit whose reply was lost is checked against the server's bonus list instead of being reported as failed (F3Go30-5c2a.8).
+
+---
+
+## v2.6.12 — Sign-up save and bonus add recover from dropped connections (PROD, 2026-12-18)
+
+- **Fixed: false "Couldn't reach the server" on sign-up save and bonus add** — when the connection drops after the work was done, the app now checks what the server holds, retries a sign-up save once safely (no duplicate confirmation email), confirms a bonus add actually landed instead of reporting it failed, and no longer says "nothing was lost" when it could not confirm — it says it couldn't confirm only when it truly couldn't (F3Go30-5c2a.11, F3Go30-5c2a.12).
+- Diagnostics: failed-request telemetry now records the browser's own error and page state, including connection type when the request was sent and whether the page was backgrounded during it (no personal data) (F3Go30-5c2a.13).
 
 ---
 
@@ -100,6 +113,12 @@ _Patch releases within the 2.6 series; all of this is live in PROD as of v2.6.8 
   dashboards showed no history; the cause is fixed.
 - **Check-in calendar keeps up with quick taps** — tapping several days quickly could leave the
   highlight on the wrong day or drop days from the calendar.
+- **Faster check-in and app open** — a check-in tap now does less work on the server before it
+  confirms, and opening the app skips several repeated spreadsheet reads (F3Go30-y0pw,
+  F3Go30-ptbf, F3Go30-nclp, F3Go30-m732).
+- **Scorecard scores stop at today** — days you pre-marked ahead no longer count toward your score
+  until they arrive (F3Go30-h8tt).
+- **Steadier Scorecard** — team colours and team order now stay the same from one load to the next.
 - **Bonus form: "Description (required)"** — the ambiguous "What / Where / Who" label is renamed.
 - **Feedback: star ratings are marked optional.**
 - **Logging out signs you out on the server too**, not just on that device.

@@ -25,6 +25,17 @@ Retention (prune(), after every sync; cutoff = UTC midnight of now-30d):
 sync() pulls rows newer than the env's watermark (max _time in the store) minus a 1h overlap, up
 to now-10m (Axiom ingest lag), in 1-day chunks; a chunk that returns exactly the row limit is
 split in half recursively. A first sync backfills 30 days. Re-running is idempotent.
+
+Query views (connect()):
+    events         every stored row, with an `env` column
+    events_dedup   events with duplicate clientTelemetry rows removed (F3Go30-5c2a.16)
+    client_events  the clientTelemetry rows of events_dedup
+    timing_daily   the PROD '*.timing' daily roll-up
+A client record is uploaded by more than one piggyback/flush now and then (the same data.id lands
+as several Axiom rows, ~24% of raw PROD rows), so counting raw clientTelemetry rows overstates
+everything. events_dedup / client_events keep one row per (env, data.id) — the earliest _time; a
+row with no data.id is kept as is. Query them for any count of client events:
+    --local --sql "select kind, count(*) from client_events group by 1"
 """
 import hashlib
 import json
@@ -314,6 +325,16 @@ def prune(env: str, now: datetime | None = None) -> dict:
     return {"pruned": pruned, "rolled_up": rolled}
 
 
+# One clientTelemetry row per (env, client record id), earliest _time first; id-less rows pass through.
+_CLIENT_ID_SQL = "json_extract_string(data, '$.id')"
+_DEDUP_VIEW_SQL = f"""CREATE VIEW events_dedup AS
+    SELECT * EXCLUDE (dup_rn_) FROM (
+      SELECT *, CASE WHEN name = 'clientTelemetry' AND {_CLIENT_ID_SQL} IS NOT NULL
+                     THEN row_number() OVER (PARTITION BY env, {_CLIENT_ID_SQL} ORDER BY _time, row_hash)
+                     ELSE 1 END AS dup_rn_
+      FROM events) WHERE dup_rn_ = 1"""
+
+
 # --- query ----------------------------------------------------------------------------------
 def connect(envs=("sit", "prod")) -> "duckdb.DuckDBPyConnection":
     """In-memory DuckDB connection with views `events` and `timing_daily` over the stored files of
@@ -330,6 +351,8 @@ def connect(envs=("sit", "prod")) -> "duckdb.DuckDBPyConnection":
             parts = ["SELECT NULL::VARCHAR AS env, " + ", ".join(
                 f'NULL::{t} AS "{c}"' for c, t in cols.items()) + " WHERE false"]
         con.execute(f"CREATE VIEW {view} AS " + " UNION ALL BY NAME ".join(parts))
+    con.execute(_DEDUP_VIEW_SQL)
+    con.execute("CREATE VIEW client_events AS SELECT * FROM events_dedup WHERE name = 'clientTelemetry'")
     return con
 
 

@@ -107,7 +107,7 @@ function purgeStaleTrackerBind_dw_(sheetId, f3Name, kind) {
   try { if (deletePaxCacheRow_dw_) deletePaxCacheRow_dw_(kind, sheetId, f3Name); } catch (e) { /* best-effort */ }
 }
 
-var dashboardWebappBonusModule_ = gasRequire_('./bonusWebapp.js', ['listBonusEntriesForPax_', 'addBonusEntry_', 'editBonusEntry_', 'clearBonusEntry_', 'findBonusRowByIdentity_', 'getAllBonusEntriesCached_', 'getCachedBonusEntriesOnly_']);
+var dashboardWebappBonusModule_ = gasRequire_('./bonusWebapp.js', ['listBonusEntriesForPax_', 'addBonusEntry_', 'editBonusEntry_', 'clearBonusEntry_', 'findBonusRowByIdentity_', 'getAllBonusEntriesCached_', 'getCachedBonusEntriesOnly_', 'validateBonusEntry_', 'bonusPaxNameRejection_', 'checkBonusPaxName_', 'otherBonusClaimSheetIds_', 'hasBonusPaxClaim_', 'isBonusPaxNameUnchanged_']);
 var listBonusEntriesForPax_dw_ = dashboardWebappBonusModule_.listBonusEntriesForPax_;
 var addBonusEntry_dw_ = dashboardWebappBonusModule_.addBonusEntry_;
 var editBonusEntry_dw_ = dashboardWebappBonusModule_.editBonusEntry_;
@@ -115,6 +115,12 @@ var clearBonusEntry_dw_ = dashboardWebappBonusModule_.clearBonusEntry_;
 var findBonusRowByIdentity_dw_ = dashboardWebappBonusModule_.findBonusRowByIdentity_;
 var getAllBonusEntriesCached_dw_ = dashboardWebappBonusModule_.getAllBonusEntriesCached_;
 var getCachedBonusEntriesOnly_dw_ = dashboardWebappBonusModule_.getCachedBonusEntriesOnly_;
+var validateBonusEntry_dw_ = dashboardWebappBonusModule_.validateBonusEntry_;
+var bonusPaxNameRejection_dw_ = dashboardWebappBonusModule_.bonusPaxNameRejection_;
+var checkBonusPaxName_dw_ = dashboardWebappBonusModule_.checkBonusPaxName_;
+var otherBonusClaimSheetIds_dw_ = dashboardWebappBonusModule_.otherBonusClaimSheetIds_;
+var hasBonusPaxClaim_dw_ = dashboardWebappBonusModule_.hasBonusPaxClaim_;
+var isBonusPaxNameUnchanged_dw_ = dashboardWebappBonusModule_.isBonusPaxNameUnchanged_;
 
 var dashboardWebappCheckinSessionsModule_ = gasRequire_('./CheckinSessions.js', ['resolveCheckinSession_', 'createOrTouchCheckinSession_', 'deleteCheckinSessionsByIdentity_']);
 var createOrTouchCheckinSession_dw_ = dashboardWebappCheckinSessionsModule_.createOrTouchCheckinSession_;
@@ -487,7 +493,7 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 var dashboardWebappIdentityModule_ = gasRequire_('./dashboardIdentity.js', [
   'buildTrackerValuesFromPaxCache_', 'resolveCheckinIdentityLean_', 'resolveCheckinIdentity_',
-  'resolveDashboardMonth_', 'buildMonthNavigationPayload_dw_', 'getPriorMonthTailValues_',
+  'resolveDashboardMonth_', 'buildMonthNavigationPayload_dw_', 'readPaxMonthsByName_', 'getPriorMonthTailValues_',
   'getPriorMonthTailContext_', 'resetPriorMonthTailContextMemo_', 'readResponsesRosterNames_', 'priorMonthTailStatsForLog_',
   'buildRosterFromTrackerValues_', 'warmTrackerMonthIntoPaxCache_',
   'reloadPaxCacheForCurrentAndPriorMonth_', 'resolveCheckinIdentityFull_',
@@ -502,6 +508,7 @@ var resolveCheckinIdentityLean_ = dashboardWebappIdentityModule_.resolveCheckinI
 var resolveCheckinIdentity_ = dashboardWebappIdentityModule_.resolveCheckinIdentity_;
 var resolveDashboardMonth_ = dashboardWebappIdentityModule_.resolveDashboardMonth_;
 var buildMonthNavigationPayload_dw_ = dashboardWebappIdentityModule_.buildMonthNavigationPayload_dw_;
+var readPaxMonthsByName_dw_ = dashboardWebappIdentityModule_.readPaxMonthsByName_;
 var getPriorMonthTailValues_ = dashboardWebappIdentityModule_.getPriorMonthTailValues_;
 var getPriorMonthTailContext_ = dashboardWebappIdentityModule_.getPriorMonthTailContext_;
 var readResponsesRosterNames_ = dashboardWebappIdentityModule_.readResponsesRosterNames_;
@@ -972,9 +979,50 @@ function handleBonusList_(templateSpreadsheet, payload) {
   };
 }
 
+/**
+ * Decides, once, whether an entry that names a new PAX instead of giving a link may be written
+ * (F3Go30-5dt9). This is the only place the roster is consulted: once written, the name sits in the
+ * link column and counts exactly like a link does, so neither the sheet formulas nor the dashboard
+ * look names up. Link entries, and edits that leave the name and month alone, return immediately.
+ *
+ * The claimant's current month is checked again under the write lock (addBonusEntry_/
+ * editBonusEntry_); this covers their neighbouring months, reading shared cached rows and opening
+ * a tracker only on a cache miss. A neighbour that can't be read is logged and treated as holding
+ * no claim: a one-point, weekly-capped entry isn't worth failing over it.
+ * @param {Object} resolved resolveBonusSheet_ result for the entry's month.
+ * @param {Object=} originalSnapshot The pre-edit entry, on an edit.
+ * @returns {{ok:false, error:string, reason:string}|null} null when the write may proceed.
+ */
+function rejectBonusPaxName_(templateSpreadsheet, payload, resolved, originalSnapshot) {
+  var paxName = validateBonusEntry_dw_(payload).paxName;
+  if (!paxName || isBonusPaxNameUnchanged_dw_(payload, originalSnapshot)) return null;
+
+  var monthsByName = readPaxMonthsByName_dw_(templateSpreadsheet);
+  var rejection = checkBonusPaxName_dw_(paxName, resolved.canonicalName, payload.whenIso, monthsByName);
+  if (!rejection) {
+    var todayIso = _dashboardIsoDate_(resolveContextDate_(templateSpreadsheet, payload.contextDate));
+    var claimed = otherBonusClaimSheetIds_dw_(paxName, resolved.canonicalName, resolved.sheetId, todayIso, monthsByName)
+      .some(function(sheetId) {
+        try {
+          var entries = listBonusEntriesForPax_dw_(function() {
+            return SpreadsheetApp.openById(sheetId).getSheetByName('Bonus Tracker');
+          }, resolved.canonicalName, sheetId);
+          return hasBonusPaxClaim_dw_(entries, paxName, originalSnapshot);
+        } catch (e) {
+          GasLogger.log('rejectBonusPaxName_.otherMonthFailed', { f3Name: resolved.canonicalName, sheetId: sheetId, error: e.message });
+          return false;
+        }
+      });
+    if (claimed) rejection = bonusPaxNameRejection_dw_('pax_already_claimed', resolved.canonicalName);
+  }
+  return rejection;
+}
+
 function handleBonusAdd_(templateSpreadsheet, payload) {
   var resolved = resolveBonusSheet_(templateSpreadsheet, payload, payload.whenIso);
   if (resolved.error) return { ok: false, error: resolved.error };
+  var rejection = rejectBonusPaxName_(templateSpreadsheet, payload, resolved);
+  if (rejection) return rejection;
   var result = addBonusEntry_dw_(resolved.bonusSheet, resolved.canonicalName, payload);
   if (result.ok) {
     refreshTrackerRowAfterBonusWrite_(resolved);
@@ -1042,6 +1090,9 @@ function handleBonusEdit_(templateSpreadsheet, payload) {
     var located = findBonusRowByIdentity_dw_(original.bonusSheet, original.canonicalName, originalSnapshot, payload.rowIndex);
     if (!located) return { ok: false, error: 'not_found' };
 
+    var movedRejection = rejectBonusPaxName_(templateSpreadsheet, payload, resolved, originalSnapshot);
+    if (movedRejection) return movedRejection;
+
     var addResult = addBonusEntry_dw_(resolved.bonusSheet, resolved.canonicalName, payload);
     if (!addResult.ok) return addResult;
 
@@ -1070,6 +1121,8 @@ function handleBonusEdit_(templateSpreadsheet, payload) {
   // Same month: exactly one identity resolution, same as before the cross-month fix existed.
   var resolvedSame = resolveBonusSheet_(templateSpreadsheet, payload, payload.whenIso);
   if (resolvedSame.error) return { ok: false, error: resolvedSame.error };
+  var rejection = rejectBonusPaxName_(templateSpreadsheet, payload, resolvedSame, originalSnapshot);
+  if (rejection) return rejection;
 
   var result = editBonusEntry_dw_(resolvedSame.bonusSheet, resolvedSame.canonicalName, payload.rowIndex, payload, originalSnapshot);
   if (result.ok) {

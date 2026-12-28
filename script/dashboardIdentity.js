@@ -406,20 +406,11 @@ function resolveDashboardMonth_(targetDate, spreadsheet) {
 }
 
 /**
- * Every TrackerDB month as {monthKey, label, startDateIso} (ascending chronological order), plus
- * — when f3Name is given — which of those monthKeys this PAX has a PaxDB row for. Backs the
- * static check-in calendar's month picker (F3Go30-k5fn epic): identify reads this once instead
- * of the client re-deriving month resolution itself.
- *
- * One TrackerDB read (_readTrackerDbRowsBySheetId_) always; one Template-resident PaxDB read
- * (_readPaxDbRowsBySheetId_) only when f3Name is given, never a per-month read loop (AC3).
- * Only pass f3Name from branches where it's already a confirmed identity (a full identify match,
- * or an exact-both-fields PaxDB match) — never unverified client-supplied input, which would turn
- * this into a name-enumeration oracle the same way findPaxDbMatch_'s exact-match rule already
- * guards against.
- * @returns {{availableMonths:Array, registeredMonthKeys:Array<string>}}
+ * TrackerDB's months: the {monthKey, label, startDateIso} list (ascending) and the
+ * sheetId -> monthKey map, from the cached derived blob when present.
+ * @returns {{availableMonths:Array, monthKeyBySheetId:Object<string,string>, cacheHit:boolean}}
  */
-function buildMonthNavigationPayload_dw_(spreadsheet, f3Name) {
+function readTrackerMonths_(spreadsheet) {
   // F3Go30-bopt: timing split for finding #5 (bd memories F3Go30-perf-checkin-dashboard-eval) —
   // these are the two unthrottled getDataRange().getValues() reads with no row cap suspected of
   // explaining checkinWebapp.identify's unmeasured 2-4s.
@@ -429,7 +420,6 @@ function buildMonthNavigationPayload_dw_(spreadsheet, f3Name) {
   // present; a miss falls back to the live read below and repopulates it. The PaxDB half is
   // deliberately NOT cached here — see go30tools.js's TRACKER_DB_AVAILABLE_MONTHS_CACHE_PREFIX_
   // docstring on why that's out of scope (subsumed by F3Go30-uz9e.5 instead).
-  var tTracker0 = Date.now();
   var cachedNav = getCachedTrackerDbAvailableMonths_dw_ ? getCachedTrackerDbAvailableMonths_dw_(spreadsheet) : null;
   var availableMonths, monthKeyBySheetId, trackerDbCacheHit;
   if (cachedNav && cachedNav.availableMonths && cachedNav.monthKeyBySheetId) {
@@ -451,6 +441,51 @@ function buildMonthNavigationPayload_dw_(spreadsheet, f3Name) {
       setCachedTrackerDbAvailableMonths_dw_(spreadsheet, { availableMonths: availableMonths, monthKeyBySheetId: monthKeyBySheetId });
     }
   }
+  return { availableMonths: availableMonths, monthKeyBySheetId: monthKeyBySheetId, cacheHit: trackerDbCacheHit };
+}
+
+/**
+ * Every PAX's sign-up months, from one PaxDB read plus the cached TrackerDB months — no monthly
+ * tracker is opened. Backs the "is this PAX new and signed up" check on an Inspire entry that names
+ * someone (F3Go30-5dt9); call it only when such an entry is being written.
+ * @returns {Object<string, Object<string,string>>} {nameNorm: {"YYYY-MM": sheetId}}
+ */
+function readPaxMonthsByName_(spreadsheet) {
+  var monthKeyBySheetId = readTrackerMonths_(spreadsheet).monthKeyBySheetId;
+  var paxRowsBySheetId = readPaxDbRowsBySheetId_dw_(spreadsheet).bySheetId;
+  var byName = Object.create(null);
+  Object.keys(paxRowsBySheetId).forEach(function(sheetId) {
+    var monthKey = monthKeyBySheetId[sheetId];
+    if (!monthKey) return;
+    paxRowsBySheetId[sheetId].forEach(function(row) {
+      var norm = paxCacheNormalizeName_dw_(row.f3Name);
+      if (!norm) return;
+      if (!byName[norm]) byName[norm] = {};
+      byName[norm][monthKey] = sheetId;
+    });
+  });
+  return byName;
+}
+
+/**
+ * Every TrackerDB month as {monthKey, label, startDateIso} (ascending chronological order), plus
+ * — when f3Name is given — which of those monthKeys this PAX has a PaxDB row for. Backs the
+ * static check-in calendar's month picker (F3Go30-k5fn epic): identify reads this once instead
+ * of the client re-deriving month resolution itself.
+ *
+ * One TrackerDB read (_readTrackerDbRowsBySheetId_) always; one Template-resident PaxDB read
+ * (_readPaxDbRowsBySheetId_) only when f3Name is given, never a per-month read loop (AC3).
+ * Only pass f3Name from branches where it's already a confirmed identity (a full identify match,
+ * or an exact-both-fields PaxDB match) — never unverified client-supplied input, which would turn
+ * this into a name-enumeration oracle the same way findPaxDbMatch_'s exact-match rule already
+ * guards against.
+ * @returns {{availableMonths:Array, registeredMonthKeys:Array<string>}}
+ */
+function buildMonthNavigationPayload_dw_(spreadsheet, f3Name) {
+  var tTracker0 = Date.now();
+  var trackerMonths = readTrackerMonths_(spreadsheet);
+  var availableMonths = trackerMonths.availableMonths;
+  var monthKeyBySheetId = trackerMonths.monthKeyBySheetId;
   var trackerDbReadMs = Date.now() - tTracker0;
 
   var norm = f3Name ? paxCacheNormalizeName_dw_(f3Name) : '';
@@ -471,7 +506,7 @@ function buildMonthNavigationPayload_dw_(spreadsheet, f3Name) {
   }
 
   GasLogger.log('checkinWebapp.buildMonthNavigationPayload.timing', {
-    withF3Name: !!norm, trackerRows: availableMonths.length, trackerDbCacheHit: trackerDbCacheHit,
+    withF3Name: !!norm, trackerRows: availableMonths.length, trackerDbCacheHit: trackerMonths.cacheHit,
     trackerDbReadMs: trackerDbReadMs, paxDbReadMs: paxDbReadMs,
     totalMs: trackerDbReadMs + paxDbReadMs,
   });
@@ -1487,6 +1522,7 @@ if (typeof module !== 'undefined' && module.exports) {
     resolveCheckinIdentity_: resolveCheckinIdentity_,
     resolveDashboardMonth_: resolveDashboardMonth_,
     buildMonthNavigationPayload_dw_: buildMonthNavigationPayload_dw_,
+    readPaxMonthsByName_: readPaxMonthsByName_,
     getPriorMonthTailValues_: getPriorMonthTailValues_,
     getPriorMonthTailContext_: getPriorMonthTailContext_,
     readResponsesRosterNames_: readResponsesRosterNames_,

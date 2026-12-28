@@ -622,7 +622,8 @@
         <dt>How do Bonus Points work?</dt>
         <dd>Log EHing an FNG, a Fellowship moment, taking a Q, or an Inspire moment from the
           Bonus Points screen (Menu &rarr; Log Bonus Points). EHing FNG, Q Point, and Inspire
-          each need a Slack link as evidence before they count.</dd>
+          each need a Slack link as evidence before they count. Bringing a new PAX into Go30 also
+          counts as Inspire: enter his F3 name in place of the link.</dd>
         <dt>Can I change my team after signing up?</dt>
         <dd>Yes — update it from the signup flow at any time; teams are just a shared name,
           not a fixed roster.</dd>
@@ -1022,7 +1023,7 @@
 </ol>
 
 <p class="how-section-head">BONUS POINTS</p>
-<p style="margin:0 0 14px;">Beyond your daily challenge, log EHing an FNG, a Fellowship moment, taking a Q, or an Inspire moment for extra points — EHing an FNG counts most. Add these from the check-in page's Bonus Points section, or directly in the Bonus Tracker sheet. EHing FNG, Q Point, and Inspire need a link to Slack as evidence before they count.</p>
+<p style="margin:0 0 14px;">Beyond your daily challenge, log EHing an FNG, a Fellowship moment, taking a Q, or an Inspire moment for extra points — EHing an FNG counts most. Add these from the check-in page's Bonus Points section, or directly in the Bonus Tracker sheet. EHing FNG, Q Point, and Inspire need a link to Slack as evidence before they count. Bringing a new PAX into Go30 also counts as Inspire — enter his F3 name in place of the link.</p>
 
 <p class="how-section-head">STRENGTH IN NUMBERS</p>
 <p style="margin:0;">You can go it alone — but you won't go as far. Team up with 3–5 fellow HIMs who share your drive, usually grouped by AO since Shieldlock works best with proximity, and let them help you stay accountable. Joining a team is optional but highly encouraged — you can also participate solo.</p>
@@ -1160,6 +1161,8 @@
         <textarea id="bonusMessage" rows="3" placeholder="What happened?"></textarea>
         <label class="field-label" id="bonusLinkLabel">Slack Link</label>
         <input type="text" id="bonusLink" placeholder="https://...slack.com/...">
+        <datalist id="bonusPaxNames"></datalist>
+        <p id="bonusLinkHelp" class="muted hidden" style="margin:6px 0 12px;">Brought someone new into Go30? Enter his F3 name instead of a link. He must be signed up for the month of the activity or the next month, and be new to Go30.</p>
         <div id="bonusFormError" class="error-text hidden"></div>
         <button class="primary" id="bonusSaveBtn">Save</button>
         <button class="secondary" id="bonusCancelBtn">Cancel</button>
@@ -1497,25 +1500,103 @@
    * does NOT self-abort at timeoutMs; instead hedge.abort(asTimeout) is filled in so the caller,
    * which owns the clock, can abort it (asTimeout marks the abort as the deadline's, for
    * abortedAtTimeout). The one fetch primitive either way. */
+  // PROD hotfix 2.6.12 (F3Go30-5c2a.13): additive diagnostics for a below-HTTP failure — what the
+  // browser actually said, and what state the page was in. Everything is small and PII-free; each
+  // read is guarded so an older browser just omits it. pageHiddenMs_ totals time spent hidden so an
+  // attempt can report how much of its life the page was backgrounded (iOS suspends fetches then).
+  var pageHiddenMs_ = 0;
+  var pageHiddenSince_ = null;
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    // F3Go30-5c2a.20: a page that LOADS hidden (launched/restored in the background) is hidden from
+    // the start; without this the first visibilitychange-to-visible would be the only signal.
+    if (document.visibilityState === 'hidden') pageHiddenSince_ = Date.now();
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'hidden') { if (pageHiddenSince_ === null) pageHiddenSince_ = Date.now(); }
+      else if (pageHiddenSince_ !== null) { pageHiddenMs_ += Date.now() - pageHiddenSince_; pageHiddenSince_ = null; }
+    });
+  }
+  function pageHiddenNowMs_() { return pageHiddenMs_ + (pageHiddenSince_ !== null ? Date.now() - pageHiddenSince_ : 0); }
+
+  /** F3Go30-5c2a.20: setTimeout measured in page-VISIBLE time — the one timer every transport
+   * deadline uses (write abort, read hedge, read deadline). A hidden page is throttled and, past a
+   * few minutes, frozen (Chrome Energy Saver, iOS background): its timers and fetch callbacks are
+   * held, then all run at once on resume. Charging that wall-clock gap to a request made the
+   * overdue deadline abort a hedge attempt launched milliseconds earlier (PROD: 23% of loss
+   * records). When the timer fires and any of its interval was spent hidden (including "still
+   * hidden right now", so it does not matter whether the overdue timer or visibilitychange runs
+   * first on resume), it re-arms for the visible time still owed instead of firing. A segment with
+   * no hidden time fires as-is (setTimeout already guarantees the interval elapsed).
+   * Returns a handle for clearVisibleTimeout_. */
+  function setVisibleTimeout_(fn, ms) {
+    var handle = { id: null };
+    function arm_(wait) {
+      var armedAt = Date.now();
+      var hiddenAtArm = pageHiddenNowMs_();
+      handle.id = setTimeout(function() {
+        var hidden = pageHiddenNowMs_() - hiddenAtArm;
+        if (hidden > 0) {
+          var visible = Math.max(0, Date.now() - armedAt - hidden);
+          if (visible < wait) { arm_(wait - visible); return; }
+        }
+        handle.id = null;
+        fn();
+      }, wait);
+    }
+    arm_(ms);
+    return handle;
+  }
+  function clearVisibleTimeout_(handle) {
+    if (handle && handle.id !== null) { clearTimeout(handle.id); handle.id = null; }
+  }
+
+  /** F3Go30-5c2a.20: an attempt whose life included hidden time is the page's (frozen/suspended),
+   * not the network's: recorded as 'hiddenAttempt' rather than 'lostResponse', and a read does not
+   * charge it to the retry budget. */
+  function attemptSpannedHidden_(err) { return !!(err && err.ctx && err.ctx.spannedHidden); }
+  function pageVisibility_() { return (typeof document !== 'undefined' && document.visibilityState) || ''; }
+  function connType_() {
+    try { var c = typeof navigator !== 'undefined' && navigator.connection; return c ? [c.effectiveType, c.type].filter(Boolean).join('/') : ''; }
+    catch (e) { return ''; }
+  }
+  function attemptEnvAtFailure_(err, sendEnv) {
+    var ctx = {};
+    try {
+      ctx.fetchErrName = String((err && err.name) || '').slice(0, 40);
+      ctx.fetchErrMsg = String((err && err.message) || '').slice(0, 120);
+      ctx.visAtSend = sendEnv.vis;
+      ctx.visAtFail = pageVisibility_();
+      ctx.hiddenMs = pageHiddenNowMs_() - sendEnv.hidden;
+      ctx.conn = connType_();
+      ctx.connAtSend = sendEnv.conn;
+      // True when the page was hidden at any point between send and failure (frozen-page artifact).
+      ctx.spannedHidden = ctx.visAtSend === 'hidden' || ctx.visAtFail === 'hidden' || ctx.hiddenMs > 0;
+      var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        (typeof navigator !== 'undefined' && navigator.standalone === true);
+      ctx.display = standalone ? 'standalone' : 'browser';
+    } catch (e) { /* diagnostics must never alter the failure path */ }
+    return ctx;
+  }
+
   function fetchAttempt_(url, bodyJson, timeoutMs, hedge) {
     var controller = new AbortController();
     var startedAt = Date.now();
+    var sendEnv = { vis: pageVisibility_(), hidden: pageHiddenNowMs_(), conn: connType_() };
     var abortedByTimeout = false;
     function abort_(asTimeout) { if (asTimeout) abortedByTimeout = true; controller.abort(); }
-    var timeoutId = null;
+    var timer = null;
     if (hedge) hedge.abort = abort_;
-    else timeoutId = setTimeout(function() { abort_(true); }, timeoutMs);
+    else timer = setVisibleTimeout_(function() { abort_(true); }, timeoutMs);
     return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: bodyJson,
       signal: controller.signal,
     }).then(function(res) {
-      if (timeoutId !== null) clearTimeout(timeoutId);
+      clearVisibleTimeout_(timer);
       return res;
-    }, function() {
-      if (timeoutId !== null) clearTimeout(timeoutId);
-      throw makeTransportError_({ abortedAtTimeout: abortedByTimeout, elapsedMs: Date.now() - startedAt });
+    }, function(fetchErr) {
+      clearVisibleTimeout_(timer);
+      throw makeTransportError_({ abortedAtTimeout: abortedByTimeout, elapsedMs: Date.now() - startedAt, ctx: attemptEnvAtFailure_(fetchErr, sendEnv) });
     });
   }
 
@@ -1554,16 +1635,24 @@
 
   /** F3Go30-5c2a.9 AC5: one 'lostResponse' record per transport-class failed attempt — including
    * one a later retry recovers, which otherwise leaves no trace — so PROD telemetry can count
-   * each loss mode. New fields live under ctx only (F3Go30-u7nk Axiom field budget). */
+   * each loss mode. New fields live under ctx only (F3Go30-u7nk Axiom field budget).
+   * F3Go30-5c2a.20: an attempt that spanned hidden time gets kind 'hiddenAttempt' (same fields),
+   * so frozen-page artifacts stay visible in telemetry without counting as network losses. */
   function captureLostAttempt_(action, err, attempt) {
     var ctx = err && err.ctx;
-    captureClientTelemetry_('lostResponse', action, {
+    captureClientTelemetry_(attemptSpannedHidden_(err) ? 'hiddenAttempt' : 'lostResponse', action, {
       clientRequestId: (err && err.clientRequestId) || '',
       ctx: {
         mode: ctx && ctx.lostResponse ? ctx.lostResponse : (err && err.abortedAtTimeout ? 'timeout' : 'network'),
         httpStatus: ctx && typeof ctx.httpStatus === 'number' ? ctx.httpStatus : null,
         attempt: attempt,
-        elapsedMs: (err && typeof err.elapsedMs === 'number') ? err.elapsedMs : null
+        elapsedMs: (err && typeof err.elapsedMs === 'number') ? err.elapsedMs : null,
+        // 2.6.12 (5c2a.13): raw fetch error + page environment, when fetchAttempt_ captured them.
+        fetchErrName: (ctx && ctx.fetchErrName) || '', fetchErrMsg: (ctx && ctx.fetchErrMsg) || '',
+        visAtSend: (ctx && ctx.visAtSend) || '', visAtFail: (ctx && ctx.visAtFail) || '',
+        hiddenMs: ctx && typeof ctx.hiddenMs === 'number' ? ctx.hiddenMs : null,
+        conn: (ctx && ctx.conn) || '', display: (ctx && ctx.display) || '',
+        connAtSend: (ctx && ctx.connAtSend) || '', spannedHidden: !!(ctx && ctx.spannedHidden)
       }
     });
   }
@@ -1785,7 +1874,12 @@
           var finished = false;
           var pastDeadline = false;
           var lastErr = null;
-          var deadlineTimer = setTimeout(function() {
+          // F3Go30-5c2a.20: one attempt that failed while spanning hidden time is not charged to the
+          // budget (raises maxAttempts once); capped at one so a page stuck hidden cannot loop.
+          var maxAttempts = MAX_READ_ATTEMPTS_;
+          // Both timers count visible time only (setVisibleTimeout_), so a frozen-then-resumed page
+          // neither hedges nor hits the deadline off the time it spent frozen.
+          var deadlineTimer = setVisibleTimeout_(function() {
             if (finished) return;
             pastDeadline = true;
             open.slice().forEach(function(a) { a.hedge.abort(true); });
@@ -1793,9 +1887,9 @@
 
           function finish_(settle, value, winner) {
             finished = true;
-            clearTimeout(deadlineTimer);
+            clearVisibleTimeout_(deadlineTimer);
             var others = open.filter(function(a) { return a !== winner; });
-            open.forEach(function(a) { if (a.timer !== null) clearTimeout(a.timer); });
+            open.forEach(function(a) { clearVisibleTimeout_(a.timer); });
             open = [];
             // Aborting a loser is not a lost response: its rejection lands after `finished` and
             // is ignored in onFail_.
@@ -1808,10 +1902,10 @@
             inFlightAttempts_[seq] = launched;
             updateSyncingIndicator_();
             // The last attempt needs no hedge timer — the overall deadline covers it.
-            if (a.n < MAX_READ_ATTEMPTS_) {
-              a.timer = setTimeout(function() {
+            if (a.n < maxAttempts) {
+              a.timer = setVisibleTimeout_(function() {
                 a.timer = null;
-                if (!finished && !pastDeadline && launched < MAX_READ_ATTEMPTS_) launch_();
+                if (!finished && !pastDeadline && launched < maxAttempts) launch_();
               }, REQUEST_TIMEOUT_MS_);
             }
             fetchParsedAttempt_(url, bodyJson, REQUEST_TIMEOUT_MS_, a.hedge).then(function(parsed) {
@@ -1824,11 +1918,12 @@
             }, function(err) {
               if (finished) return; // aborted because another attempt won (or already settled)
               open = open.filter(function(o) { return o !== a; });
-              if (a.timer !== null) { clearTimeout(a.timer); a.timer = null; }
+              clearVisibleTimeout_(a.timer); a.timer = null;
               if (!err || !err.isTransport) { finish_(reject, err); return; }
               noteLostAttempt_(err, a.n);
               lastErr = err;
-              if (!pastDeadline && launched < MAX_READ_ATTEMPTS_) { launch_(); return; }
+              if (attemptSpannedHidden_(err) && maxAttempts === MAX_READ_ATTEMPTS_) maxAttempts++;
+              if (!pastDeadline && launched < maxAttempts) { launch_(); return; }
               if (open.length === 0) {
                 lastErr.ctx = Object.assign({}, lastErr.ctx, { attempts: launched });
                 finish_(reject, lastErr);
@@ -1846,7 +1941,7 @@
         return parsed.json;
       }).then(function(json) {
         settlePiggybackTelemetry_(carried, json); // ok:false still acks
-        if (!json.ok) throw Object.assign(new Error(json.error || 'Server reported an error with no detail'), echoKeyInfo_);
+        if (!json.ok) throw Object.assign(new Error(json.error || 'Server reported an error with no detail'), json.reason ? { reason: json.reason } : null, echoKeyInfo_);
         return json;
       }).then(function(json) {
         // F3Go30-f1cr: capturing an 'echoKey' sample on EVERY successful round trip (as this used
@@ -2879,6 +2974,11 @@
     // a server-reported error keeps the original copy and contact path untouched (AC6).
     var isTransport = !!(err && err.isTransport);
     $('apiErrorHeadline').textContent = isTransport ? 'Couldn’t reach the server.' : 'Something went wrong.';
+    // PROD hotfix 2.6.12: "nothing was lost" is only true when a read-back proved the write did not
+    // land. When the read-back itself could not answer (confirmOutcome 'unknown') say so honestly.
+    $('apiErrorNetworkGuidance').textContent = (isTransport && extra && extra.confirmOutcome === 'unknown')
+      ? 'We couldn’t confirm whether your change was saved. Check your connection, then look before trying again — it may already have gone through.'
+      : 'Check your internet connection and try again — nothing was lost.';
     $('apiErrorNetworkGuidance').classList.toggle('hidden', !isTransport);
     $('apiErrorServerGuidance').classList.toggle('hidden', isTransport);
 
@@ -4596,10 +4696,79 @@
     });
   }
 
+  /** PROD hotfix 2.6.12 (F3Go30-5c2a.11): the read-back probe for a signup save — does the server's
+   * PaxDB now hold what this save wrote? (cmd=signup identify reads PaxDB, which the save upserts.)
+   * A false "missing" (e.g. the server snapped the team spelling) only costs a safe same-id replay. */
+  function signupSaveProbe_(payload) {
+    function norm_(v) { return String(v == null ? '' : v).trim(); }
+    return {
+      action: 'save',
+      probe: function() {
+        return callApi('identify', { f3Name: payload.f3Name, email: payload.email }, 'signup');
+      },
+      landed: function(res) {
+        var d = res && res.matched && res.data;
+        if (!d) return false;
+        return ['who', 'what', 'how', 'phone', 'team'].every(function(k) { return norm_(d[k]) === norm_(payload[k]); }) &&
+          !!d.nag === !!payload.nag;
+      }
+    };
+  }
+
+  /** One save with transport-failure recovery. Mints ONE clientRequestId for the save and any replay
+   * (the server's replay cache returns the original result for a landed save, never a second
+   * confirmation email). On a transport failure: read back; 'unknown' -> reject (no blind retry);
+   * 'landed'/'missing' -> replay ONCE. Rejects carry err.confirmExtra for showApiError_. Resolves
+   * the server's result, or — landed proven but the replay also lost — a degraded {ok:true} result
+   * with no URLs. fallbackMonthLabel fills savedMonth in that degraded case.
+   * A replay answered save_in_progress means the ORIGINAL is still running on the server (the
+   * 20-65s save tail outlasts the 25s write timeout): re-ask with the same id every
+   * IN_PROGRESS_WAIT_MS until it answers with the cached result, for at most IN_PROGRESS_MAX_MS. */
+  function saveSignupWithRecovery_(payload, fallbackMonthLabel) {
+    var IN_PROGRESS_WAIT_MS = 5000;
+    var IN_PROGRESS_MAX_MS = 60000;
+    var body = Object.assign({}, payload, { clientRequestId: makeClientTelemetryId_() });
+    function send_() { return callApi('save', body, 'signup'); }
+    function replay_(since) {
+      return send_().catch(function(e) {
+        if (!(e && e.message === 'save_in_progress') || Date.now() - since >= IN_PROGRESS_MAX_MS) throw e;
+        return new Promise(function(resolve) { setTimeout(resolve, IN_PROGRESS_WAIT_MS); }).then(function() { return replay_(since); });
+      });
+    }
+    function extraOf_(r) { return { confirmOutcome: r.outcome, confirmAttempts: r.attempts, confirmElapsedMs: r.elapsedMs }; }
+    function reject_(err, outcome, r) {
+      err.confirmExtra = outcome === 'unknown' && !r ? { confirmOutcome: 'unknown' } : extraOf_(r);
+      if (outcome) err.confirmExtra.confirmOutcome = outcome;
+      throw err;
+    }
+    function degraded_() { return { ok: true, savedMonth: fallbackMonthLabel || '', trackerUrl: '', checkinUrl: '' }; }
+    return send_().catch(function(err) {
+      if (!(err && err.isTransport)) throw err;
+      setWriteConfirmNotice_(true);
+      return confirmWrite_(signupSaveProbe_(body)).then(function(r1) {
+        if (r1.outcome === 'unknown') reject_(err, 'unknown', r1);
+        return replay_(Date.now()).then(function(res) {
+          captureClientError_('save', err, extraOf_(r1)); // recovered: still record the loss
+          return res;
+        }, function(err2) {
+          if (err2 && err2.isTransport) {
+            return confirmWrite_(signupSaveProbe_(body)).then(function(r2) {
+              if (r2.outcome === 'landed') { captureClientError_('save', err2, extraOf_(r2)); return degraded_(); }
+              reject_(err2, r2.outcome, r2);
+            });
+          }
+          if (r1.outcome === 'landed') { captureClientError_('save', err, extraOf_(r1)); return degraded_(); }
+          if (err2 && err2.message === 'save_in_progress') reject_(err, 'unknown', r1);
+          throw err2;
+        });
+      }).finally(function() { setWriteConfirmNotice_(false); });
+    });
+  }
+
   function performSignupSave_(triggerBtn) {
     hideApiError_();
     setButtonLoading_(triggerBtn, true, 'Saving…');
-    callApi('save', {
+    saveSignupWithRecovery_({
       f3Name: state.f3Name, email: state.email,
       targetMonth: signupState.targetMonth,
       // teamType is compat-only: a pre-ADR-023 server only writes the team when teamType is
@@ -4607,7 +4776,7 @@
       teamType: 'other', team: String(signupState.team || '').trim(),
       who: signupState.who, what: signupState.what, how: signupState.how,
       phone: signupState.phone, nag: signupState.nag,
-    }, 'signup').then(function(res) {
+    }, (signupState.months && signupState.months[signupState.targetMonth] && signupState.months[signupState.targetMonth].label) || '').then(function(res) {
       $('suSavedMonthLabel').textContent = res.savedMonth;
       $('suSavedEmailLabel').textContent = state.email;
       $('suSavedTrackerLink').href = res.trackerUrl || '#';
@@ -4649,7 +4818,7 @@
         if (state.calMonthKey === gatedMonthKey) loadCalMonth_(gatedMonthKey);
       }
     }).catch(function(err) {
-      showApiError_('save', err);
+      showApiError_('save', err, err && err.confirmExtra);
     }).finally(function() { setButtonLoading_(triggerBtn, false); });
   }
 
@@ -5997,6 +6166,10 @@
     return !!(BONUS_TYPE_RULES_[type] && BONUS_TYPE_RULES_[type].requiresLink);
   }
 
+  function bonusTypeAcceptsPaxName_(type) {
+    return !!(BONUS_TYPE_RULES_[type] && BONUS_TYPE_RULES_[type].acceptsPaxName);
+  }
+
   /** Bonus Points' own month nav state (F3Go30-5ire) — deliberately separate from
    * state.viewDate (the check-in day-nav's view date), which the bonus page previously borrowed
    * and which has nothing to do with which month a PAX wants to review/edit bonus entries for. */
@@ -6172,7 +6345,37 @@
 
   function updateBonusLinkVisibility_() {
     var required = bonusTypeRequiresLink_($('bonusType').value);
-    $('bonusLinkLabel').textContent = required ? 'Slack Link (required)' : 'Slack Link (optional)';
+    var acceptsName = bonusTypeAcceptsPaxName_($('bonusType').value);
+    $('bonusLinkLabel').textContent = acceptsName ? 'Slack Link or new PAX’s F3 name (required)'
+      : (required ? 'Slack Link (required)' : 'Slack Link (optional)');
+    $('bonusLink').placeholder = acceptsName ? 'https://... or F3 name' : 'https://...slack.com/...';
+    $('bonusLinkHelp').classList.toggle('hidden', !acceptsName);
+    if (acceptsName) {
+      fillBonusPaxNames_();
+      $('bonusLink').setAttribute('list', 'bonusPaxNames');
+    } else {
+      $('bonusLink').removeAttribute('list');
+    }
+  }
+
+  /** Suggests names for the Inspire "new PAX" option from the team boards already loaded — spelling
+   * help only, at no extra request. It can't know who is new, and lacks anyone signed up only for a
+   * month not yet viewed; the server decides. */
+  function fillBonusPaxNames_() {
+    var names = {};
+    Object.keys(state.board).forEach(function(monthKey) {
+      var rec = boardRecord_(monthKey, 'dashboard');
+      (rec ? rec.paxBoard : []).forEach(function(group) {
+        (group.members || []).forEach(function(m) { if (m.name && m.name !== state.f3Name) names[m.name] = true; });
+      });
+    });
+    var list = $('bonusPaxNames');
+    list.innerHTML = '';
+    Object.keys(names).sort().forEach(function(name) {
+      var opt = document.createElement('option');
+      opt.value = name;
+      list.appendChild(opt);
+    });
   }
 
   $('bonusType').addEventListener('change', updateBonusLinkVisibility_);
@@ -6214,6 +6417,11 @@
     message_required: 'Please enter an activity description.',
     link_required: 'This bonus type needs a Slack link before it counts.',
     invalid_link: 'That doesn’t look like a valid link (must start with http:// or https://).',
+    // F3Go30-5dt9: a rejected PAX name arrives as invalid_link plus one of these as `reason`.
+    pax_is_self: 'You can’t name yourself — enter the F3 name of the PAX you brought into Go30, or a Slack link.',
+    pax_not_signed_up: 'No PAX by that name is signed up for the month of this activity or the next month. Check the spelling, or use a full link starting with https://.',
+    pax_not_new: 'That PAX isn’t new to Go30 — he first signed up earlier than the month before this activity. Use a Slack link instead.',
+    pax_already_claimed: 'You already have an Inspire entry for that PAX — each PAX counts once for you.',
     not_found: 'That entry could not be found — please refresh and try again.',
     locked: 'Bonus Tracker is busy right now — please try again in a moment.',
     bonus_sheet_full: 'This month’s Bonus Tracker is full — please contact your Q.',
@@ -6319,12 +6527,12 @@
         throw err;
       })
       .catch(function(err) {
-        var msg = BONUS_ERROR_TEXT_[err && err.message] || null;
+        var msg = BONUS_ERROR_TEXT_[err && err.reason] || BONUS_ERROR_TEXT_[err && err.message] || null;
         if (msg) {
           $('bonusFormError').textContent = msg;
           $('bonusFormError').classList.remove('hidden');
         } else {
-          showApiError_(action, err);
+          showApiError_(action, err, err && err.confirmExtra);
         }
       })
       .finally(function() {

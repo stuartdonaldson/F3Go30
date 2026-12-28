@@ -69,7 +69,7 @@ an optional `telemetry: { records: [...] }` (≤ 5 records, ~2KB). `handleChecki
 records before running the action and returns `telemetryAck: [ids]` on every JSON response,
 `ok:false` included. The client dequeues only acked ids. An old client sends neither field and is
 unchanged. A new client on an old server gets no `telemetryAck` and falls back to the standalone
-`clientTelemetry` upload. Server dedupe is per-id CacheService keys (6h TTL). The retired
+`clientTelemetry` upload. Server dedupe is per-id CacheService keys (6h TTL, fast path) backed by a sharded UserProperties store holding ids for 8 days (F3Go30-5c2a.16; not ScriptProperties, which is read whole on every request). The retired
 `CLIENT_TELEMETRY_DEDUPE_SEEN_IDS` Script Property is no longer read or written and can be deleted.
 
 **Team roster (ADR-023), an example of the rule:** identify adds `teamList` (the TeamDB
@@ -77,6 +77,12 @@ suggestions) and keeps returning `aoList`/`goalList` — both set to that same l
 installed client's AO dropdown and custom-team datalist each still show the roster. Prefilled
 `data.teamType` is `'other'` for any non-blank team, routing an old client to its free-text field.
 Save ignores any `teamType` it receives; the team is snapped to its TeamDB spelling server-side.
+
+**Inspire PAX names (F3Go30-5dt9), an example of the rule:** `bonusAdd`/`bonusEdit` accept an F3
+name in the existing `link` field. A refused name returns `error: 'invalid_link'`, which older
+clients already show inline, plus an additive `reason` (`pax_is_self`, `pax_not_signed_up`,
+`pax_not_new`, `pax_already_claimed`) that current clients turn into the specific message. The name
+is stored exactly as sent because clients confirm a lost write by comparing `link` exactly.
 
 Clients also *self-heal* once they do reach the server: an identify response's `config.appVersion`
 is compared against the document's own `STATIC_BUILD_VERSION_`, and a mismatch raises a
@@ -557,6 +563,8 @@ email and spreadsheet URLs. Do not share publicly or commit the URL to version c
 | Auto-generate fails | Site Q receives failure email with error details and orphaned spreadsheet ID | Delete orphaned spreadsheet from Drive; run "Copy and Initialize" manually; check Config sheet for missing NameSpace or Site Q rows |
 | Email test mode blocks delivery | A mail-sending workflow logs a delivery failure and no email is sent | If `Email Test Mode` is enabled, verify the `Site Q` row has a valid email address in column C; otherwise disable `Email Test Mode` |
 | A `regional`/`demo` namespace gets no nightly −1 marking, nag emails, auto-generate, or session cleanup | `NamespaceDB`'s per-trigger opt-in columns are set to Enabled but nothing runs, silently | Expected today (ADR-020, DR-02) — ADR-014 D4's fan-out loop was never implemented; every time-based trigger still only runs against the bound Template. Implement the fan-out before relying on those columns |
+| A save, bonus add or check-in shows "Couldn't reach the server" but the work landed | Response lost on the Google redirect hop (5c2a); signup save also runs the confirmation email inside the request (5-65s) | Client reads back (check-in `monthGrid`, bonus add `bonusList`, signup save cmd=signup `identify`). Signup save is replayed ONCE with the same `clientRequestId`; the server's `signupSaveReplay:v2:<id>` CacheService entry (10 min, bound to a fingerprint of the save fields so a reused id with a different save never gets it) returns the original result, so no second confirmation email; a replay answered `save_in_progress` (original still running) re-asks every 5s for up to 60s. "We couldn't confirm..." copy appears only when the read-back itself was lost (`confirmOutcome: unknown`); a `kind:error` record with `confirmOutcome: landed` is a recovered loss, not a user-visible error. `lostResponse`/`error` ctx now carries `fetchErrName/Msg`, `visAtSend/visAtFail`, `hiddenMs`, `spannedHidden` (page hidden at any point send-to-failure; exclude frozen-page artifacts), `conn` (at failure), `connAtSend`, `display` |
+| A request fails right after the PAX returns to the app (resume from background/lock) | Clients built before 5c2a.20: a page frozen while hidden ran its overdue hedge + deadline timers on resume, so the deadline aborted a hedge attempt launched ~10 ms earlier (`lostResponse` mode `timeout`, elapsedMs ~8-13, `spannedHidden: true`; ~23% of PROD loss records, 5c2a.20) | Fixed client-side (5c2a.20): every transport timer (write abort 25s, read hedge 12s, read deadline 36s) counts page-visible time only (`setVisibleTimeout_`); a timer whose interval included hidden time re-arms for the visible time still owed, so a resumed request keeps its remaining budget and a fresh attempt is never cancelled on resume. An attempt that failed while spanning hidden time is recorded as `kind: hiddenAttempt` (same ctx as `lostResponse`), not `lostResponse`, so the health report's loss metrics exclude it; a read does not charge it to the 3-attempt budget (one exemption per call). Old installed clients keep emitting the artifact as `lostResponse` until they update — filter those on `spannedHidden`. No server change. |
 
 ---
 
@@ -730,6 +738,18 @@ local Parquet files so PROD metrics persist, and the reports run against them.
 - **Location**: `data/axiom/<env>/events/<YYYY-MM>.parquet` (zstd) and
   `data/axiom/prod/timing_daily/<YYYY-MM>.parquet`. Gitignored and **local only — not backed up**;
   deleting it just means the next sync re-pulls Axiom's last 30 days (anything older is gone).
+- **Deduped client telemetry (F3Go30-5c2a.16)**: the same client record (`data.id`) can land as
+  several raw `clientTelemetry` rows (~20% of PROD rows; re-uploads 6h-7d after the first, past the
+  server's old 6h CacheService window). Query `client_events` (clientTelemetry only) or
+  `events_dedup` (all events, duplicates removed) instead of `events` for any client-event count:
+  one row per `(env, data.id)`, earliest `_time` kept, id-less rows kept. `--health` reads
+  `events_dedup` and reclassifies `lostResponse` rows whose `ctx.spannedHidden` is true (a wait that
+  spanned the page being hidden) as kind `hiddenAttempt`, shown as its own "Hidden (not a loss)"
+  column and excluded from lost/affected rates. The live-APL fallback (`fetch_live`) applies the
+  `hiddenAttempt` split but cannot dedupe by id.
+  Server side the dedupe window is now 8 days (client queue keeps 7): `ctlSeenLong:<0-31>`
+  UserProperties shards of `{idPrefix: isoMinute}`, ~4KB each at today's ~350 ids/day, oldest
+  dropped if a shard nears the 9KB value cap.
 - **Sync**: `python tools/query_axiom.py --sync --env prod|sit` pulls rows newer than the stored
   watermark (minus a 1h overlap, up to now-10m) in 1-day chunks and prints
   `{fetched, added, pruned, rolled_up}`; re-running adds 0 (row-hash dedup). A first sync backfills

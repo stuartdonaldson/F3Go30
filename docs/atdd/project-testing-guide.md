@@ -139,7 +139,7 @@ Realizes `T24`.
     --ac-list-cmd "node test/contract/acRegistry.js"
   ```
 - **Authoritative coverage registry:** `test/contract/acRegistry.js` (`F3Go30-emwk.7`,
-  2026-09-06) — **86** acceptance criteria as `AC_REGISTRY` (`{id: description}`, ids behavioural,
+  2026-09-06) — **88** acceptance criteria as `AC_REGISTRY` (`{id: description}`, ids behavioural,
   never a bead id), plus a sibling `AC_SELFTEST_FIXTURES` (7 entries) holding the harness's own
   self-test tags. Nothing that computes coverage reads `AC_SELFTEST_FIXTURES`, and `listAcIds()`
   deliberately excludes it: in the reference implementation those tags once lived inside
@@ -242,7 +242,7 @@ prose.
 
 **What an AC id in this table means.** That this journey is the *responsible* call-site for that
 obligation — not that a per-test tag proves it (emission is `F3Go30-emwk.12`, deferred). The 35 ACs
-named below are a minority of the registry's 86 on purpose: most obligations are held by the
+named below are a minority of the registry's 88 on purpose: most obligations are held by the
 network-free `test/test_*.js` files, which are not journeys. Charter membership is not suite
 coverage.
 
@@ -255,8 +255,8 @@ retiring a journey without deferring what it drove, now fails in the network-fre
 grades of live are recorded, and deliberately **not** split into separate tiers yet: the charter
 records the distinction so a later `test:prep`/auth-setup stage has something to act on.
 
-There are **12** journeys, of which **11** are tier members and one is a purpose exclusion;
-together they drain **34** of the registry's acceptance criteria and drive **15** state-modifying
+There are **13** journeys, of which **12** are tier members and one is a purpose exclusion;
+together they drain **36** of the registry's acceptance criteria and drive **15** state-modifying
 entry points.
 
 | Journey (spec) | Theme / failure domain | Entry points it is call-site for (`T17`) | AC ids drained | Why separate from each adjacent journey | Tier | Status |
@@ -270,13 +270,14 @@ entry points.
 | `announcement-splash-live-check` | Announcement splash: real CSS cascade in a real browser | `admin.setConfigValue` | `announce splash-renders-above-content` | The defect class is stylesheet source order — invisible to a synthetic DOM stand-in. Mutates a live Config row and restores it (§4) | live (webapp) | built |
 | `tracker-edit-trigger-live-check` | `onEdit` handler against a genuine human Sheets-UI edit | `handleTrackerEdit_` | `tracker edit-trigger-fires-on-human-edit` | `onEdit` never fires for API writes (ADR-013), so no other path can prove it | **live (authenticated Google browser session)** | built |
 | `tracker-create-without-form-live-check` | Tracker creation through the admin route for a far-future month: no linked HC Form, blank HC columns, then cleanup | `admin.createTrackerForMonth` · `admin.cleanupTracker` | `tracker create-without-form` | The only journey that creates a tracker: it drives the admin route for a known far-future month and removes it afterwards, so it can assert the no-form shape of what it created (F3Go30-61ln.5). The `copyAndInit` menu wrapper has no journey (F3Go30-53lq) | live (webapp) | built |
+| `inspire-pax-name-live-check` | Inspire entry naming a new PAX: acceptance, each rejection across two months, the sheet formulas' own Complete and Score, and the form | `checkin.bonusAdd` | `bonus inspire-names-a-new-pax` · `bonus inspire-name-counts-in-sheet` | The only journey that needs its own namespace: a PAX can be claimed once and the app has no delete, so it cannot repeat against SIT's own trackers. It alone reads the score back from the sheet's own formulas after a bonus write | live (webapp) | built |
 | `transport-resilience` | Transport failure handling with real `fetch`, real `AbortController`, real timers; failures injected by routing | — | `transport retries-lost-response` · `transport abort-on-timeout` | The **only** network-free spec. Deliberately cannot fail because SIT is having a bad minute — that is the failure mode it defends against | network-free | built |
 | `dashboard-hedged-read-live-check` | Hedged dashboard reads (first-wins, second-wins, deadline) with a real Apps Script response held or never delivered, real `fetch`/`AbortController`, real Chromium | — | `transport hedged-slow-attempt-wins` · `transport hedged-second-attempt-wins` · `transport hedged-deadline-surfaces-error` | The only journey that lets a REAL SIT response arrive late or never. `transport-resilience` is network-free by definition (synthetic bodies, fake clock) and must not depend on SIT; `static-checkin` is a cross-origin check-in journey with no read-latency fault. Reads only (`checkin.dashboard` is read-only exempt), so it drives no state-modifying entry point | live (webapp) | built |
 | `demo-screenshots` | Demo screenshot capture for `docs/Go30-Demo-Script.md` | — | — | **Not a tier member — a purpose exclusion.** It produces screenshots headed and asserts nothing a regression run needs (plan E3, following GActionSheet's `doc_export_wip` precedent). Stays runnable via `pnpm run demo:screenshots` | excluded | built |
 
 The `test/test_*.js` files are **not** journeys and are not charter rows: they are focused,
 network-free behaviour tests (`T12`), one behaviour per file. They are the network-free tier's
-bulk, and they are where most of the registry's 75 ACs are actually held.
+bulk, and they are where most of the registry's 88 ACs are actually held.
 `test/test_gas_logger_axiom.py` is a single live check against Axiom, invoked by
 `pnpm run test:gaslogger`.
 
@@ -302,7 +303,7 @@ drove, not about the store as a whole.
 - `static-signup` · `static-checkin` · `checkin-advanced-grid` ·
   `checkin-concurrency-live-check` · `scorecard-live-check` ·
   `announcement-splash-live-check` · `tracker-edit-trigger-live-check` ·
-  `tracker-create-without-form-live-check` · `transport-resilience` · `dashboard-hedged-read-live-check` · `demo-screenshots` — **assert none**, explicitly. Each asserts only
+  `tracker-create-without-form-live-check` · `inspire-pax-name-live-check` · `transport-resilience` · `dashboard-hedged-read-live-check` · `demo-screenshots` — **assert none**, explicitly. Each asserts only
   about the PAX, day, row or request it drove. The nearest thing the project has to a whole-store
   sweep is `smokeTestNamespace.js` over a provisioned namespace, which is a tool, not a journey.
 

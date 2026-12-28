@@ -320,5 +320,37 @@ class DuckdbMissing(unittest.TestCase):
             store.require()
 
 
+class ClientEventsView(StoreCase):
+    """client_events: clientTelemetry rows deduped on data.id, earliest _time kept (F3Go30-5c2a.16)."""
+    def setUp(self):
+        super().setUp()
+        t = NOW - timedelta(days=2)
+        self.sync("prod", [
+            rec(t, "clientTelemetry", kind="lostResponse", id="a1"),
+            rec(t + timedelta(hours=30), "clientTelemetry", kind="lostResponse", id="a1"),  # re-upload
+            rec(t + timedelta(hours=1), "clientTelemetry", kind="error", id="b2"),
+            rec(t + timedelta(hours=2), "clientTelemetry", kind="error"),   # no id: kept as-is
+            rec(t + timedelta(hours=3), "doPost"),
+        ])
+
+    def test_view_keeps_one_row_per_id_earliest_time(self):
+        con = store.connect(["prod"])
+        got = store.rows(con, "SELECT json_extract_string(data, '$.id') AS id, _time FROM client_events "
+                              "WHERE json_extract_string(data, '$.id') = 'a1'")
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["_time"], _ts(NOW - timedelta(days=2)))
+
+    def test_view_is_clientTelemetry_only_and_keeps_id_less_rows(self):
+        con = store.connect(["prod"])
+        self.assertEqual(con.execute("SELECT count(*) FROM client_events").fetchone()[0], 3)
+        self.assertEqual(con.execute("SELECT count(*) FROM events_dedup").fetchone()[0], 4)
+        self.assertEqual(self.count("prod", "name = 'clientTelemetry'"), 4)   # raw events untouched
+
+    def test_empty_store_has_the_views(self):
+        store.STORE_ROOT = pathlib.Path(self._tmp.name) / "none"
+        con = store.connect(["prod"])
+        self.assertEqual(con.execute("SELECT count(*) FROM client_events").fetchone()[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
