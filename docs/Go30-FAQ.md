@@ -89,8 +89,8 @@ Bonus points are available for F3 engagement beyond your Daily Challenge.
   workout with other PAX or coffeeteria. 1 point per week.
 - **Q a Workout:** Lead a workout. 1 point per week.
 - **EH an FNG:** Bring a Sad Clown into F3. 5 points per EH, no limit.
-- **Inspire:** Post something motivational, progress-related, or encouraging in the Go30 channel.
-  1 point per week.
+- **Inspire:** Post something motivational, progress-related, or encouraging in the Go30 channel —
+  or bring a new PAX into Go30. 1 point per week.
 
 ## How do weekly bonuses work?
 
@@ -115,6 +115,14 @@ From the Go30 check-in page (or your dashboard), tap the trophy button (🏆) to
 your own bonus entries — no need to open the spreadsheet. **Q a Workout**, **Inspire**, and
 **EH an FNG** require a Slack link (Backblast, Go30 post, or EH proof) before they count.
 
+**Inspire for a new PAX:** if you brought someone into Go30, choose Inspire and enter his F3 name
+in place of the link. The name is accepted when:
+
+- He is signed up for the month of the activity or the month after it. Upper and lower case don't
+  matter, but the spelling has to match his sign-up.
+- He is new: his first Go30 month is no earlier than the month before the activity.
+- He isn't you, and you haven't already claimed him. Two PAX can each claim the same new PAX.
+
 You can also use the legacy **Bonus Tracker** tab and enter the required details there instead —
 both update the same tracker. Use the pulldown menu for fellowship points.
 
@@ -126,7 +134,7 @@ Possible reasons:
 - You reached the weekly cap for that bonus type.
 - You entered the wrong date, such as the wrong month or wrong year.
 - A required Slack link is missing — EHing an FNG, Qing a workout, and Inspire all need one before
-  they count.
+  they count (Inspire also accepts a new PAX's F3 name).
 - The Go30 sheet is under construction.
 
 For help, contact the Go30 Q through the Go30 Info and Links canvas page linked at the top of the
