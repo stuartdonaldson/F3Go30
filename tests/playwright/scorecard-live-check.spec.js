@@ -92,6 +92,8 @@ test.describe('Scorecard screen (client, live SIT)', () => {
     await page.locator('#dashboardBtn').click();
     await expect(page.locator('#step-dashboard')).toBeVisible({ timeout: LIVE_ROUND_TRIP_MS });
     await expect(page.locator('#dPaxBoard')).not.toBeEmpty();
+    // In the last days of a month the next-month sign-up popup opens with the dashboard.
+    await dismissAnnouncementIfPresent_(page);
 
     // Menu -> Scorecard (AC1)
     await page.locator('#headerIdentityBtn').click();

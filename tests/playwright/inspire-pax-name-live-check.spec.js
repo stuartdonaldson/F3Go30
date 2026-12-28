@@ -28,6 +28,9 @@ test.describe.configure({ mode: 'serial', timeout: 300000 });
 const LIVE_ROUND_TRIP_MS = 60000;
 const settings = loadSettings();
 const { deploymentIdKey, adminSecretKey } = ENV_MAP.sit;
+// INSPIRE_SOURCE=prod copies PROD's Template and trackers instead, for when SIT's own trackers
+// have PAX rows without score formulas.
+const SOURCE_TEMPLATE_ID = process.env.INSPIRE_SOURCE === 'prod' ? settings.templateSpreadsheetId : settings.testSpreadsheetId;
 const execUrl = `https://script.google.com/macros/s/${settings[deploymentIdKey]}/exec`;
 
 const pax = (f3Name) => ({ f3Name, email: `${f3Name.toLowerCase()}@example.com` });
@@ -79,7 +82,7 @@ async function dashboardInspire(who, month) {
 test.beforeAll(async () => {
   test.setTimeout(600000);
   const provisioned = await adminCall('copyTemplate', {
-    folderName: `inspire-name-${Date.now()}`, sourceTemplateId: settings.testSpreadsheetId, trackerCount: 3, kind: 'smoke',
+    folderName: `inspire-name-${Date.now()}`, sourceTemplateId: SOURCE_TEMPLATE_ID, trackerCount: 3, kind: 'smoke',
   });
   expect(provisioned.ok, `copyTemplate: ${provisioned.error} ${provisioned.detail || ''}`).toBe(true);
   ns = provisioned.result.nameSpace;
