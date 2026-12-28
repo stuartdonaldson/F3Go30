@@ -26,6 +26,10 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
+---
+
+## v2.6.13 — Name a new PAX for an Inspire bonus; fewer false server errors (PROD, 2026-12-28)
+
 - **Inspire: name the new PAX you brought into Go30** — an Inspire bonus now accepts a new PAX's F3 name in place of a Slack link. He must be signed up for the month of the activity or the next month and be new to Go30; you can claim each PAX once. Works on existing monthly trackers with no sheet changes (F3Go30-5dt9).
 - **Signed-up icon on the dashboard PAX board** — the small "signed up for next month" icon now also appears beside each name on the PAX board rows, not just the team tiles and scorecard ladder (F3Go30-iy5p).
 - **Month Progress tile opens the calendar** — tapping the dashboard's Month Progress tile opens the check-in month calendar.
