@@ -26,6 +26,8 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
+- **Fixed: a saved bonus could be missing from your bonus list** — a bonus just saved could stay off the list, and look like it had failed, so it got entered twice (F3Go30-5c2a.21).
+
 ---
 
 ## v2.6.13 — Name a new PAX for an Inspire bonus; fewer false server errors (PROD, 2026-12-28)
