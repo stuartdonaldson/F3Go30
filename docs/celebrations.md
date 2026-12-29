@@ -29,7 +29,7 @@ Levels: **button** (animation at the check-in button), **slide-up** (from the bo
   screen. Nothing plays over an open form or pop-up.
 - Days not known to the phone are never treated as earning a milestone.
 - Reduced motion shows a still icon and the line.
-- A site-wide Config switch `Celebrations` (on/off) turns the feature off without a redeploy.
+- A site-wide Config switch `Celebrations` turns the feature on without a redeploy; it is off unless the value is `on`.
 - Telemetry: one record per milestone, shown or skipped with a reason; none for daily animations.
 
 ## Daily variations

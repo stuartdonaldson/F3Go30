@@ -290,7 +290,7 @@
       Object.keys(state.locallyWrittenIso).forEach(function (d) { writes[d] = statusToValue_(state.locallyWrittenIso[d]); });
       return buildDayMap(records(dateIso), writes, state.todayIso);
     }
-    function on() { return !state.celebrationsOff; }
+    function on() { return !!state.celebrationsOn; }
 
     function before(dateIso, value, btn) {
       minor.end(); minor = scope();

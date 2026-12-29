@@ -495,9 +495,9 @@ var { upsertPaxGoalsForMonth_: upsertPaxGoalsForMonth_dwTest_ } = require('../sc
   assert.deepEqual(row.priorMonthDayValues, []);
 })();
 
-// F3Go30-koqf.2: the Config `Celebrations` switch — on unless the row says off.
+// F3Go30-koqf.2: the Config `Celebrations` switch — off unless the row says on.
 (function testCheckinClientConfigCelebrationsSwitch() {
-  [[[], true], [[['Celebrations', 'on', '']], true], [[['Celebrations', ' OFF ', '']], false]].forEach(function(c) {
+  [[[], false], [[['Celebrations', '', '']], false], [[['Celebrations', ' ON ', '']], true], [[['Celebrations', 'off', '']], false]].forEach(function(c) {
     global.openConfigSheet = function() { return makeFakeConfigSheet_test_(c[0]); };
     assert.equal(checkinClientConfig_dw_({}, null).celebrations, c[1], JSON.stringify(c[0]));
   });

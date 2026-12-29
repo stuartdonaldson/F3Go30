@@ -169,7 +169,7 @@ async function page(state, extra) {
 }
 const stateFor = (over) => Object.assign({
   f3Name: 'Little John', todayIso: '2026-09-15', yesterdayIso: '2026-09-14', todayStatus: 'pending',
-  currentStep: 'checkin', advancedOpen: false, board: {}, locallyWrittenIso: {},
+  currentStep: 'checkin', advancedOpen: false, celebrationsOn: true, board: {}, locallyWrittenIso: {},
 }, over);
 
 test('reduced motion shows a still icon and the line', async () => {
@@ -178,8 +178,8 @@ test('reduced motion shows a still icon and the line', async () => {
   assert.match(p.$('todayStatusNote').innerHTML, /^<span class="cel-still" aria-hidden="true">.+<\/span>.+/);
 });
 
-test('switch off means no celebration', async () => {
-  const p = await page(stateFor({ celebrationsOff: true }));
+test('nothing celebrates unless the switch is on', async () => {
+  const p = await page(stateFor({ celebrationsOn: undefined }));
   let called = 0;
   p.api.setMilestoneRenderer(() => { called++; });
   await p.save(1, 'done');

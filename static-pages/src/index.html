@@ -3036,7 +3036,7 @@
     SITE_Q_NAME = cfg.siteQName;
     SITE_Q_EMAIL = cfg.siteQEmail;
     NAME_SPACE = cfg.nameSpace;
-    state.celebrationsOff = cfg.celebrations === false; // F3Go30-koqf.2, Config `Celebrations`
+    state.celebrationsOn = cfg.celebrations === true; // F3Go30-koqf.2, Config `Celebrations`
     BONUS_TYPE_CODES_ = cfg.bonusTypeCodes || [];
     BONUS_TYPE_CODE_BY_KEY_ = {};
     BONUS_TYPE_CODES_.forEach(function(code) { BONUS_TYPE_CODE_BY_KEY_[code.key] = code; });

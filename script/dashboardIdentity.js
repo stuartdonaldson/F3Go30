@@ -1511,8 +1511,8 @@ function checkinClientConfig_dw_(spreadsheet, contextDateOverride) {
     siteQName: siteQConfig.primary || 'Site Q',
     siteQEmail: siteQConfig.secondary || '',
     nameSpace: nameSpaceConfig.primary || 'F3 Go30',
-    // F3Go30-koqf.2: on unless the Config row says off.
-    celebrations: String(celebrationsConfig.primary || '').trim().toLowerCase() !== 'off',
+    // F3Go30-koqf.2: off unless the Config row says on.
+    celebrations: String(celebrationsConfig.primary || '').trim().toLowerCase() === 'on',
   };
   if (announcement) cfg.announcement = announcement;
   return cfg;
