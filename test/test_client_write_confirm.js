@@ -16,14 +16,14 @@ const {
 var CHECKIN_FUNCTIONS_ = [
   'hideApiError_', 'setButtonLoading_', 'valueToStatus_', 'monthKeyOf_', 'parseIsoDate_', 'showApiError_',
   'submitCheckinWrite_', 'ackCheckinWrite_', 'checkinProbe_', 'confirmCheckinWrite_', 'setWriteConfirmNotice_',
-  'bonusProbe_', 'applyBonusSaved_', 'confirmBonusWrite_', 'submitBonusSave_',
+  'bonusProbe_', 'applyBonusSaved_', 'confirmBonusWrite_', 'submitBonusSave_', 'armSignupReminderAfter_',
 ];
 
 function makeHarness_(opts) {
   opts = opts || {};
   var src = readStaticPage_();
   // bonusFormGen_ / BONUS_ERROR_TEXT_ are file-level vars the extracted bonus functions close over.
-  var body = 'var bonusFormGen_ = 0; var BONUS_ERROR_TEXT_ = { locked: "Bonus Tracker is busy right now", invalid_link: "bad link", pax_not_new: "not new" };\n' +
+  var body = 'var SIGNUP_REMINDER_CELEBRATION_MAX_MS_ = 8000; var bonusFormGen_ = 0; var BONUS_ERROR_TEXT_ = { locked: "Bonus Tracker is busy right now", invalid_link: "bad link", pax_not_new: "not new" };\n' +
     extractFunction_(src, 'hashString_') + '\n' + extractTransportBlock_(src) + '\n' +
     CHECKIN_FUNCTIONS_.map(function(n) { return extractFunction_(src, n); }).join('\n');
 

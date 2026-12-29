@@ -2848,6 +2848,13 @@
     signupReminderArmed_ = true;
     renderSignupReminder_();
   }
+  /** F3Go30-koqf.2: arms once the celebration is over, so the popup does not cover it. A failed
+   * celebration, or one still unsettled after the time limit, arms it anyway. */
+  var SIGNUP_REMINDER_CELEBRATION_MAX_MS_ = 8000;
+  function armSignupReminderAfter_(celebration) {
+    var limit = new Promise(function(done) { setTimeout(done, SIGNUP_REMINDER_CELEBRATION_MAX_MS_); });
+    Promise.race([celebration, limit]).then(armSignupReminder_, armSignupReminder_);
+  }
   function renderSignupReminder_() {
     var reminder = signupReminderPending_;
     if (reminder && signupReminderArmed_ && !signupReminderSnoozed_(reminder.monthLabel)) {
@@ -3758,8 +3765,9 @@
     state.lastEditedDayIso = dateIso;
     patchCheckinSnapshot_(SAVED_IDENTITY_TOKEN, dateIso, status); // F3Go30-a747 — survive the next cold launch
     onLanded(status);
-    armSignupReminder_(); // F3Go30-qy0m — a landed check-in is when the sign-up reminder may appear
-    try { window.Celebrations.after(dateIso, status); } catch (e) {} // F3Go30-koqf.2
+    var celebration;
+    try { celebration = window.Celebrations.after(dateIso, status); } catch (e) {} // F3Go30-koqf.2
+    armSignupReminderAfter_(celebration); // F3Go30-qy0m — a landed check-in is when the sign-up reminder may appear
   }
 
   function submitCheckin_(btn, day, value) {

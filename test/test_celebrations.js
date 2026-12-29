@@ -131,10 +131,12 @@ test('buildDayMap: prior tail, blanks for a new PAX, writes win, future cut', ()
   const rec = { monthKey: '2026-09', priorMonthDayValues: [1, 0], dayDates: ['2026-09-01', '2026-09-02', '2026-09-03'], dayValues: [1, null, 1] };
   assert.deepEqual(rules.buildDayMap([rec], { '2026-08-31': 1 }, '2026-09-02'),
     { '2026-08-30': 1, '2026-08-31': 1, '2026-09-01': 1, '2026-09-02': '' });
-  const fresh = rules.buildDayMap([{ monthKey: '2026-09', priorMonthDayValues: [] }], {}, '2026-09-02');
+  const fresh = rules.buildDayMap([{ monthKey: '2026-09', priorMonthDayValues: [], priorMonthAbsent: true }], {}, '2026-09-02');
   assert.equal(Object.keys(fresh).length, 31);
   assert.equal(fresh['2026-08-01'], '');
   assert.deepEqual(rules.buildDayMap([{ monthKey: '2026-09', dayDates: [], dayValues: [] }], {}, '2026-09-02'), {});
+  // Empty without the server's confirmation: a failed read or no prior tracker, so unknown.
+  assert.deepEqual(rules.buildDayMap([{ monthKey: '2026-09', priorMonthDayValues: [] }], {}, '2026-09-02'), {});
 });
 
 test('variation pick repeats for the same date and name, and is rare about 1 day in 40', () => {
@@ -153,7 +155,7 @@ test('variation pick repeats for the same date and name, and is rare about 1 day
 async function page(state, extra) {
   const els = {};
   const $ = (id) => els[id] || (els[id] = { textContent: '', innerHTML: '', classList: { remove() {} } });
-  const window = { matchMedia: () => ({ matches: true }) };
+  const window = (extra && extra.window) || { matchMedia: () => ({ matches: true }) };
   vm.runInNewContext(fs.readFileSync(SRC, 'utf8'), Object.assign({
     window, document: { querySelector: () => null }, state, $, setTimeout, clearTimeout, console,
     statusToValue_: (s) => ({ done: 1, missed: 0, absent: -1 }[s] ?? null),
@@ -162,8 +164,7 @@ async function page(state, extra) {
   const save = async (value, status) => {
     window.Celebrations.before('2026-09-15', value, { offsetParent: {} });
     state.locallyWrittenIso['2026-09-15'] = status;
-    window.Celebrations.after('2026-09-15', status);
-    await new Promise((r) => setTimeout(r, 10));
+    await window.Celebrations.after('2026-09-15', status);
   };
   return { api: window.Celebrations, save, $ };
 }
@@ -207,4 +208,69 @@ test('a milestone reaches the renderer once per session, and replaces the daily 
   state.locallyWrittenIso = {};
   await p.save(1, 'done');
   assert.equal(seen.length, 1);
+});
+
+test('a saved miss still plays when its dashboard load drops the write overlay', async () => {
+  const state = stateFor();
+  const p = await page(state, {
+    loadDashboard_: () => {
+      state.board['2026-09'] = { monthKey: '2026-09', priorMonthDayValues: [1], dayDates: ['2026-09-15'], dayValues: [0] };
+      delete state.locallyWrittenIso['2026-09-15'];
+      return Promise.resolve();
+    },
+  });
+  await p.save(0, 'missed');
+  assert.match(p.$('todayStatusNote').innerHTML, /cel-still/);
+});
+
+// ── what index.html does with after(): the sign-up reminder waits, but is never lost ──
+function reminder(limitMs) {
+  const html = fs.readFileSync(path.join(path.dirname(SRC), 'index.html'), 'utf8');
+  const fn = html.match(/function armSignupReminderAfter_[\s\S]*?\n  }\n/);
+  assert.ok(fn, 'armSignupReminderAfter_ is in index.html');
+  const ctx = { armed: 0, setTimeout, Promise, SIGNUP_REMINDER_CELEBRATION_MAX_MS_: limitMs };
+  ctx.armSignupReminder_ = () => { ctx.armed++; };
+  vm.runInNewContext(fn[0], ctx);
+  return ctx;
+}
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('the sign-up reminder waits for the celebration, and arms when it fails or never ends', async () => {
+  let finish;
+  const waiting = reminder(10000);
+  waiting.setTimeout = () => {}; // the time limit is not under test here
+  waiting.armSignupReminderAfter_(new Promise((r) => { finish = r; }));
+  await tick(5);
+  assert.equal(waiting.armed, 0);
+  finish();
+  await tick(5);
+  assert.equal(waiting.armed, 1);
+  for (const celebration of [() => undefined, () => Promise.reject(new Error('boom'))]) {
+    const r = reminder(10000);
+    r.setTimeout = () => {};
+    r.armSignupReminderAfter_(celebration());
+    await tick(5);
+    assert.equal(r.armed, 1);
+  }
+  const hung = reminder(10);
+  hung.armSignupReminderAfter_(new Promise(() => {}));
+  await tick(40);
+  assert.equal(hung.armed, 1);
+});
+
+test('after() resolves only once the animation has run', async () => {
+  const anim = () => ({ cancel() {} });
+  const statusEl = { classList: { remove() {} }, animate: anim };
+  const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates: ['2026-09-14'], dayValues: [0] } };
+  const state = stateFor({ board });
+  const p = await page(state, { $: () => statusEl, window: { matchMedia: () => ({ matches: false }) } });
+  p.api.before('2026-09-15', 0, { offsetParent: {}, animate: anim }); // second miss: the calm line, 500 ms
+  state.locallyWrittenIso['2026-09-15'] = 'missed';
+  let over = false;
+  const done = p.api.after('2026-09-15', 'missed').then(() => { over = true; });
+  await tick(100);
+  assert.equal(statusEl.textContent.length > 0, true, 'the line is up');
+  assert.equal(over, false);
+  await done;
+  assert.equal(over, true);
 });

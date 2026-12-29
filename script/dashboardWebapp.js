@@ -1670,6 +1670,12 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
     // chart's display window across a month boundary the same way userRollingAverage's own
     // averaging already does, instead of showing a sparse few-point chart on early-month days.
     result.priorMonthDayValues = priorMonthTail;
+    // F3Go30-koqf.2: an empty tail alone can also mean a failed read or no prior tracker. Sent only
+    // when the prior month was read and has no row for this PAX, so the client may treat it as blank.
+    if (!priorMonthTail.length && paxHistoryPriorAbsenceHolds_(historyEntries[paxCacheNormalizeName_dw_(userRow.name)],
+        userRow.name, getPriorMonthTailContext_(monthInfo, templateSpreadsheet))) {
+      result.priorMonthAbsent = true;
+    }
     result.done = outcomes.done;
     result.missed = outcomes.missed;
     result.absent = outcomes.absent;

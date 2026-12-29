@@ -92,8 +92,8 @@
       var prior = r.priorMonthDayValues;
       if (!Array.isArray(prior) || !r.monthKey) return;
       var start = r.monthKey + '-01';
-      // Loaded and empty: the PAX was not in the month before, so those days are blank.
-      if (!prior.length) monthDays(addDays(start, -1).slice(0, 7)).forEach(function (d) { put(d, ''); });
+      // Empty counts as blank days only when the server confirms the PAX was not in the month before.
+      if (!prior.length && r.priorMonthAbsent === true) monthDays(addDays(start, -1).slice(0, 7)).forEach(function (d) { put(d, ''); });
       prior.forEach(function (v, i) { put(addDays(start, i - prior.length), v); });
     });
     records.forEach(function (r) {
@@ -260,6 +260,7 @@
       var set = kind === 'hit' ? HITS : MISSES, v = set[pickVariation(set, dateIso, name)];
       if (reduced()) statusEl.innerHTML = '<span class="cel-still" aria-hidden="true">' + v.icon + '</span>' + v.line;
       else { line(statusEl, v.line); v.play(yard(btn)); }
+      return v.ms;
     }
     // Days older than yesterday: a plain checkmark, no joke.
     function plain(btn, statusEl) { line(statusEl, 'Logged.'); if (!reduced()) mv(yard(btn).put('<b class="cel-check">&#10003;</b>', btn.offsetLeft + btn.offsetWidth - 6, 74, 17, true), [[0, 'scale(.2)', 0, 'ease-out'], [180, 'scale(1.15)'], [260, 'none'], [900, 'none'], [1100, 'none', 0]]); }
@@ -314,20 +315,27 @@
       return id && $(id);
     }
 
+    /** Plays what the write earned. Returns how long it runs (ms), or the renderer's own result. */
     function play(dateIso, p) {
-      if (!on() || statusToValue_(state.locallyWrittenIso[dateIso]) !== p.value) return;
-      var result = judge({ dateIso: dateIso, todayIso: state.todayIso, value: p.value, prevValue: p.prev, values: dayMap(dateIso) });
+      if (!on()) return 0;
+      // The board, not the write overlay: a dashboard load drops the overlay once it holds the write.
+      var values = dayMap(dateIso);
+      if (values[dateIso] !== p.value) return 0;
+      var result = judge({ dateIso: dateIso, todayIso: state.todayIso, value: p.value, prevValue: p.prev, values: values });
       var fresh = result.milestones.filter(function (m) { return !shown[m.id]; });
       if (renderer && fresh.length) {
         fresh.forEach(function (m) { shown[m.id] = true; });
-        if (renderer({ daily: result.daily, milestones: fresh }, { dateIso: dateIso })) return;
+        var took = renderer({ daily: result.daily, milestones: fresh }, { dateIso: dateIso });
+        if (took) return took;
       }
       var statusEl = result.daily && target(dateIso, p.btn);
-      if (!statusEl) return;
-      if (result.daily === 'plain') plain(p.btn, statusEl);
-      else if (result.daily === 'calm') calm(p.btn, statusEl, dateIso);
-      else if (result.daily === 'ember') ember(p.btn, statusEl, result.runOpen ? null : result.run);
-      else playDaily(dateIso, state.f3Name, result.daily, p.btn, statusEl);
+      if (!statusEl) return 0;
+      var ms;
+      if (result.daily === 'plain') { plain(p.btn, statusEl); ms = 1100; }
+      else if (result.daily === 'calm') { calm(p.btn, statusEl, dateIso); ms = 500; }
+      else if (result.daily === 'ember') { ember(p.btn, statusEl, result.runOpen ? null : result.run); ms = 1500; }
+      else ms = playDaily(dateIso, state.f3Name, result.daily, p.btn, statusEl);
+      return reduced() ? 0 : ms;
     }
 
     /** A miss near a month start, and any milestone, needs the month before. That arrives with the
@@ -341,14 +349,27 @@
       return Promise.race([fetch, new Promise(function (done) { setTimeout(done, HISTORY_WAIT_MS); })]);
     }
 
+    /** Returns a promise that resolves when the celebration is over (at once when there is none),
+     * so the page can hold its own pop-ups. When a newer tap takes over it never settles: the
+     * newer call, or the page's own time limit, answers instead. */
     function after(dateIso, status) {
       var p = pending[dateIso];
-      if (!p || statusToValue_(status) !== p.value) return; // superseded by a newer tap
+      if (!p) return Promise.resolve();
+      if (statusToValue_(status) !== p.value) return new Promise(function () {}); // superseded
       delete pending[dateIso];
       var generation = minor; // another tap while waiting replaces it, and this moment is dropped
-      history(dateIso, p.value).then(function () {
-        // setTimeout: the button gets its own label back first.
-        setTimeout(function () { if (generation === minor) play(dateIso, p); }, 0);
+      return history(dateIso, p.value).then(function () {
+        return new Promise(function (done, fail) {
+          // setTimeout: the button gets its own label back first.
+          setTimeout(function () {
+            if (generation !== minor) return;
+            try {
+              var played = play(dateIso, p);
+              if (typeof played !== 'number') done(played);
+              else setTimeout(function () { if (generation === minor) done(); }, played);
+            } catch (e) { fail(e); }
+          }, 0);
+        });
       }).catch(function (e) { console.warn('celebrations', e); });
     }
 

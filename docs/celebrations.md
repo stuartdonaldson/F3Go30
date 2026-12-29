@@ -28,6 +28,8 @@ Levels: **button** (animation at the check-in button), **slide-up** (from the bo
 - Button animations play on the check-in screen. Higher levels play on the check-in or dashboard
   screen. Nothing plays over an open form or pop-up.
 - Days not known to the phone are never treated as earning a milestone.
+- The month-end sign-up reminder waits for the celebration to finish. A celebration that fails or
+  does not finish within 8 seconds does not hold it.
 - Reduced motion shows a still icon and the line.
 - A site-wide Config switch `Celebrations` turns the feature on without a redeploy; it is off unless the value is `on`.
 - Telemetry: one record per milestone, shown or skipped with a reason; none for daily animations.
@@ -47,8 +49,12 @@ derived from the date and the PAX name, so a re-tap repeats it and nothing is st
 - `computeStreakLocal_` reads `null` as a broken streak and the month grid includes future days:
   convert blanks to `''` and cut at today first. The rules build their own day map this way
   (`buildDayMap`).
-- A run bounded by a day the phone does not know earns no streak milestone. Prior-month history
-  that loaded empty (a new PAX) counts as blank days.
+- A run bounded by a day the phone does not know earns no streak milestone. An empty prior-month
+  history counts as blank days only when the dashboard response says `priorMonthAbsent: true` (the
+  prior month was read and has no row for the PAX). A failed read or no prior tracker is unknown.
+- `Celebrations.after()` returns a promise that resolves when the animation is over (at once when
+  nothing plays); `index.html` arms the sign-up reminder from it (`armSignupReminderAfter_`). A
+  renderer's returned promise is waited on the same way.
 - A second miss counts a Failed day as a miss.
 - `index.html` also has one line in `applyServerConfig_` that stores the `Celebrations` switch.
 - A higher level plugs in with `Celebrations.setMilestoneRenderer(fn(result, ctx))`; returning

@@ -2137,10 +2137,12 @@ function makeLeanIdentityResponsesSheet_(rows) {
   function rendered(result) {
     var byName = {};
     result.myTeam.forEach(function(r) { byName[r.name] = { streak: r.streak, maxStreak30: r.maxStreak30 }; });
-    return { byName: byName, rollingAverage: result.rollingAverage, priorMonthDayValues: result.priorMonthDayValues };
+    return { byName: byName, rollingAverage: result.rollingAverage, priorMonthDayValues: result.priorMonthDayValues, priorMonthAbsent: result.priorMonthAbsent };
   }
 
   var first = load();
+  // F3Go30-koqf.2: the prior month was read and Newjoin has no row in it.
+  assert.equal(first.result.priorMonthAbsent, true);
   assert.equal(first.event.historyBackfillCount, 3, 'cold start: every PAX backfills once');
   assert.equal(first.event.priorMonthOpens, 1);
 
@@ -2166,6 +2168,15 @@ function makeLeanIdentityResponsesSheet_(rows) {
   assert.equal(third.event.historyBackfillCount, 2, 'a changed prior-month sheetId invalidates the absent-PAX marker');
   var fourth = load();
   assert.equal(fourth.event.historyBackfillCount, 0);
+
+  // F3Go30-koqf.2: a prior month that cannot be read is unknown, not a confirmed absence.
+  ['sheet-aug-unreadable', null].forEach(function(id) {
+    priorSheetId = id;
+    if (!id) global.resolveTrackerForContextDate = function() { throw new Error('no prior tracker'); };
+    var unknown = load();
+    assert.deepEqual(unknown.result.priorMonthDayValues, []);
+    assert.equal(unknown.result.priorMonthAbsent, undefined);
+  });
   assert.deepEqual(rendered(fourth.result), rendered(first.result));
 
   delete global.SpreadsheetApp;
