@@ -1,6 +1,6 @@
 # ADR-017: Celebration Report-Once State Persists as a Tracker-Sheet Column
 
-Status: Accepted
+Status: Superseded by F3Go30 ADR-025 (Decision: celebrations are derived on the phone)
 
 Date: 2026-07-18
 
