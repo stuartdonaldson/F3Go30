@@ -1,6 +1,7 @@
 # Celebrations
 
-Status: designed, not built (F3Go30-koqf). Decision on state: `adr/025-celebrations-derived-on-the-phone.md`.
+Status: button level built (F3Go30-koqf.2); slide-up, pop-up, full screen, bonus and telemetry not
+built (F3Go30-koqf.3), so a milestone currently plays the daily animation. Design: F3Go30-koqf. Decision on state: `adr/025-celebrations-derived-on-the-phone.md`.
 Mock-up: `static-pages/src/inspire/checkin-celebrations.html` (delete once the feature ships).
 
 ## Milestones
@@ -44,4 +45,12 @@ derived from the date and the PAX name, so a re-tap repeats it and nothing is st
 - The mock-up's hooks into the app are not to be copied; see the review findings on the F3Go30-koqf
   build tasks.
 - `computeStreakLocal_` reads `null` as a broken streak and the month grid includes future days:
-  convert blanks to `''` and cut at today first.
+  convert blanks to `''` and cut at today first. The rules build their own day map this way
+  (`buildDayMap`).
+- A run bounded by a day the phone does not know earns no streak milestone. Prior-month history
+  that loaded empty (a new PAX) counts as blank days.
+- A second miss counts a Failed day as a miss.
+- `index.html` also has one line in `applyServerConfig_` that stores the `Celebrations` switch.
+- A higher level plugs in with `Celebrations.setMilestoneRenderer(fn(result, ctx))`; returning
+  true replaces the daily animation. `rules.judge` already returns every milestone with a session
+  id, and `rules.bonusEarns` covers the bonus moment.
