@@ -219,6 +219,45 @@ function bonusRowsCacheKey_(sheetId) {
   return 'go30dash:bonusRows:' + sheetId;
 }
 
+function bonusGenerationCacheKey_(sheetId) {
+  return 'go30dash:bonusGen:' + sheetId;
+}
+
+/*
+ * Both bonus caches are stamped with the sheet's "generation" (F3Go30-5c2a.21). Reads take no
+ * lock, so one that began before a save can finish, and cache what it saw, after it. A reader
+ * takes the generation BEFORE reading the sheet; every write moves it on after flushing; a cached
+ * copy stamped with any other generation is ignored. A missing generation (first use, invalidation
+ * or eviction) gets a new one, which leaves every older copy unreadable.
+ */
+function newBonusGeneration_(sheetId) {
+  var generation = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  try { CacheService.getScriptCache().put(bonusGenerationCacheKey_(sheetId), generation, BONUS_ENTRIES_CACHE_TTL_SECONDS_); } catch (e) { /* cache unavailable — reads fall through to the sheet */ }
+  return generation;
+}
+
+function bonusGeneration_(sheetId) {
+  var generation;
+  try { generation = CacheService.getScriptCache().get(bonusGenerationCacheKey_(sheetId)); } catch (e) { generation = null; }
+  return generation || newBonusGeneration_(sheetId);
+}
+
+/** @returns {Array|null} null on a miss, a corrupt entry, or one stamped with an older generation. */
+function getBonusCache_(cacheKey, generation) {
+  try {
+    var cached = JSON.parse(CacheService.getScriptCache().get(cacheKey));
+    return cached && cached.generation === generation ? cached.data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function putBonusCache_(cacheKey, generation, data) {
+  try {
+    CacheService.getScriptCache().put(cacheKey, JSON.stringify({ generation: generation, data: data }), BONUS_ENTRIES_CACHE_TTL_SECONDS_);
+  } catch (e) { /* payload too large or cache unavailable — the caller already has the data */ }
+}
+
 /**
  * Cache-aware full read of every Bonus Tracker row (all PAX), in the client-facing shape
  * (rowIndex/type/whenIso/message/link/complete, plus name/nameNorm) — one CacheService entry per
@@ -239,27 +278,28 @@ function bonusRowsCacheKey_(sheetId) {
  *   a cache miss.
  */
 function getAllBonusRowsCached_(bonusSheet, sheetId) {
-  var cache = CacheService.getScriptCache();
   var cacheKey = bonusRowsCacheKey_(sheetId);
-  var cached;
-  try { cached = cache.get(cacheKey); } catch (e) { cached = null; }
-  if (cached) {
-    try { return JSON.parse(cached); } catch (e) { /* corrupt — fall through to a fresh read */ }
-  }
+  var generation = bonusGeneration_(sheetId); // before the sheet read, never after
+  var cached = getBonusCache_(cacheKey, generation);
+  if (cached) return cached;
 
   if (typeof bonusSheet === 'function') bonusSheet = bonusSheet();
   if (!bonusSheet) return [];
+  var rows = readAllBonusRows_(bonusSheet);
+  putBonusCache_(cacheKey, generation, rows);
+  return rows;
+}
+
+/** getAllBonusRowsCached_'s shape, straight from the sheet. */
+function readAllBonusRows_(bonusSheet) {
   var lastRow = bonusSheet.getLastRow();
   var values = lastRow < 2 ? [] : bonusSheet.getRange(2, 1, lastRow - 1, BONUS_TRACKER_LAST_ENTERED_COL_).getValues();
-  var rows = values.map(function(row, idx) {
+  return values.map(function(row, idx) {
     var formatted = formatBonusRowForClient_(row, idx + 2); // +2: 1-based, header row offset
     formatted.name = row[0];
     formatted.nameNorm = paxCacheNormalizeName_bw_(row[0]);
     return formatted;
   });
-
-  try { cache.put(cacheKey, JSON.stringify(rows), BONUS_ENTRIES_CACHE_TTL_SECONDS_); } catch (e) { /* payload too large or cache unavailable — the read above still succeeded */ }
-  return rows;
 }
 
 /**
@@ -270,9 +310,13 @@ function getAllBonusRowsCached_(bonusSheet, sheetId) {
  * @returns {Array<Object>} formatted via formatBonusRowForClient_, in sheet order.
  */
 function listBonusEntriesForPax_(bonusSheet, f3Name, sheetId) {
+  return filterBonusRowsForPax_(getAllBonusRowsCached_(bonusSheet, sheetId), f3Name);
+}
+
+function filterBonusRowsForPax_(rows, f3Name) {
   var norm = paxCacheNormalizeName_bw_(f3Name);
   if (!norm) return [];
-  return getAllBonusRowsCached_(bonusSheet, sheetId)
+  return rows
     .filter(function(r) { return r.nameNorm === norm; })
     .map(function(r) { return { rowIndex: r.rowIndex, type: r.type, whenIso: r.whenIso, message: r.message, link: r.link, complete: r.complete }; });
 }
@@ -331,11 +375,8 @@ function deserializeBonusEntriesFromCache_(serialized) {
  * @returns {Array|null} null on a miss or corrupt entry.
  */
 function getCachedBonusEntriesOnly_(sheetId) {
-  var cache = CacheService.getScriptCache();
-  var cached;
-  try { cached = cache.get(bonusEntriesCacheKey_(sheetId)); } catch (e) { cached = null; }
-  if (!cached) return null;
-  try { return deserializeBonusEntriesFromCache_(JSON.parse(cached)); } catch (e) { return null; }
+  var cached = getBonusCache_(bonusEntriesCacheKey_(sheetId), bonusGeneration_(sheetId));
+  return cached ? deserializeBonusEntriesFromCache_(cached) : null;
 }
 
 /**
@@ -346,13 +387,12 @@ function getCachedBonusEntriesOnly_(sheetId) {
  * "since this PAX's last bonus edit," not by the TTL.
  */
 function getAllBonusEntriesCached_(bonusSheet, sheetId) {
-  var cached = getCachedBonusEntriesOnly_(sheetId);
-  if (cached) return cached;
+  var generation = bonusGeneration_(sheetId); // before the sheet read, never after
+  var cached = getBonusCache_(bonusEntriesCacheKey_(sheetId), generation);
+  if (cached) return deserializeBonusEntriesFromCache_(cached);
 
   var entries = readAllBonusEntries_(bonusSheet);
-  try {
-    CacheService.getScriptCache().put(bonusEntriesCacheKey_(sheetId), JSON.stringify(serializeBonusEntriesForCache_(entries)), BONUS_ENTRIES_CACHE_TTL_SECONDS_);
-  } catch (e) { /* payload too large or cache unavailable — the read above still succeeded */ }
+  putBonusCache_(bonusEntriesCacheKey_(sheetId), generation, serializeBonusEntriesForCache_(entries));
   return entries;
 }
 
@@ -361,6 +401,7 @@ function getAllBonusEntriesCached_(bonusSheet, sheetId) {
  *  for up to BONUS_ENTRIES_CACHE_TTL_SECONDS_ — clears both the pill-shape cache
  *  (getAllBonusEntriesCached_) and the client-shape cache (getAllBonusRowsCached_). */
 function invalidateBonusEntriesCache_(sheetId) {
+  try { CacheService.getScriptCache().remove(bonusGenerationCacheKey_(sheetId)); } catch (e) { /* best-effort */ }
   try { CacheService.getScriptCache().remove(bonusEntriesCacheKey_(sheetId)); } catch (e) { /* best-effort */ }
   try { CacheService.getScriptCache().remove(bonusRowsCacheKey_(sheetId)); } catch (e) { /* best-effort */ }
 }
@@ -413,14 +454,18 @@ function buildBonusCacheShapes_(f3Name, rowIndex, payload) {
  *   edit/clear (to locate the old pill-cache entry); null for add.
  */
 function patchBonusCaches_(sheetId, op, rowIndex, f3Name, newShapes, originalSnapshot) {
-  var cache = CacheService.getScriptCache();
   var nameNorm = paxCacheNormalizeName_bw_(f3Name);
   var rowsPatchOk = true;
 
+  // Make the write visible to other executions before the generation moves on: a read that sees
+  // the new generation must also see the new row.
+  if (typeof SpreadsheetApp !== 'undefined') SpreadsheetApp.flush();
+  var previous = bonusGeneration_(sheetId);
+  var next = newBonusGeneration_(sheetId);
+
   try {
-    var rowsCached = cache.get(bonusRowsCacheKey_(sheetId));
-    if (rowsCached) {
-      var rows = JSON.parse(rowsCached);
+    var rows = getBonusCache_(bonusRowsCacheKey_(sheetId), previous);
+    if (rows) {
       var idx = -1;
       for (var i = 0; i < rows.length; i++) {
         if (rows[i].rowIndex === rowIndex) { idx = i; break; }
@@ -435,7 +480,7 @@ function patchBonusCaches_(sheetId, op, rowIndex, f3Name, newShapes, originalSna
       } else { // clear
         rows.splice(idx, 1);
       }
-      cache.put(bonusRowsCacheKey_(sheetId), JSON.stringify(rows), BONUS_ENTRIES_CACHE_TTL_SECONDS_);
+      putBonusCache_(bonusRowsCacheKey_(sheetId), next, rows);
     }
   } catch (e) {
     rowsPatchOk = false;
@@ -447,9 +492,8 @@ function patchBonusCaches_(sheetId, op, rowIndex, f3Name, newShapes, originalSna
   }
 
   try {
-    var entriesCached = cache.get(bonusEntriesCacheKey_(sheetId));
-    if (entriesCached) {
-      var entries = JSON.parse(entriesCached);
+    var entries = getBonusCache_(bonusEntriesCacheKey_(sheetId), previous);
+    if (entries) {
       if (op === 'add') {
         entries.push(newShapes.entry);
       } else {
@@ -468,7 +512,7 @@ function patchBonusCaches_(sheetId, op, rowIndex, f3Name, newShapes, originalSna
           entries.splice(matchIdx, 1);
         }
       }
-      cache.put(bonusEntriesCacheKey_(sheetId), JSON.stringify(entries), BONUS_ENTRIES_CACHE_TTL_SECONDS_);
+      putBonusCache_(bonusEntriesCacheKey_(sheetId), next, entries);
     }
   } catch (e) {
     invalidateBonusEntriesCache_(sheetId);
@@ -506,10 +550,9 @@ function findNextBonusRow_(bonusSheet) {
  * logged the same day (different message or link) are never collapsed.
  * @returns {number|null} existing rowIndex, or null if no match.
  */
-function findDuplicateBonusEntry_(bonusSheet, f3Name, sheetId, payload) {
+function findDuplicateBonusEntry_(existing, payload) {
   var message = String(payload.message || '').trim();
   var link = String(payload.link || '').trim();
-  var existing = listBonusEntriesForPax_(bonusSheet, f3Name, sheetId);
   for (var i = 0; i < existing.length; i++) {
     var e = existing[i];
     if (e.type === payload.type && e.whenIso === payload.whenIso && e.message === message && e.link === link) {
@@ -546,11 +589,14 @@ function addBonusEntry_(bonusSheet, f3Name, payload) {
     // F3Go30-786l: `duplicate` is derived here, from the actual branch taken, so a caller never
     // has to re-infer "was this a dedupe hit or a real append" by re-reading the sheet — the two
     // outcomes are otherwise indistinguishable from the ok:true/rowIndex shape alone.
-    var duplicateRow = findDuplicateBonusEntry_(bonusSheet, f3Name, sheetId, payload);
+    // Both checks read the sheet, not the cache: under the lock it is the one certain answer to
+    // "is this already there", and a wrong one writes a second row.
+    var existing = filterBonusRowsForPax_(readAllBonusRows_(bonusSheet), f3Name);
+    var duplicateRow = findDuplicateBonusEntry_(existing, payload);
     if (duplicateRow) return { ok: true, rowIndex: duplicateRow, duplicate: true };
 
     // Checked under the lock, after the replay check above: a retried add is still a success.
-    if (validation.paxName && hasBonusPaxClaim_(listBonusEntriesForPax_(bonusSheet, f3Name, sheetId), validation.paxName)) {
+    if (validation.paxName && hasBonusPaxClaim_(existing, validation.paxName)) {
       return bonusPaxNameRejection_('pax_already_claimed', f3Name);
     }
 
@@ -634,7 +680,7 @@ function editBonusEntry_(bonusSheet, f3Name, rowIndexHint, payload, originalSnap
 
     var sheetId = bonusSheet.getParent().getId();
     if (validation.paxName && !isBonusPaxNameUnchanged_(payload, originalSnapshot) &&
-        hasBonusPaxClaim_(listBonusEntriesForPax_(bonusSheet, f3Name, sheetId), validation.paxName, originalSnapshot)) {
+        hasBonusPaxClaim_(filterBonusRowsForPax_(readAllBonusRows_(bonusSheet), f3Name), validation.paxName, originalSnapshot)) {
       return bonusPaxNameRejection_('pax_already_claimed', f3Name);
     }
 

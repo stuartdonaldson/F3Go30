@@ -540,14 +540,20 @@ var PAX_MONTHS_ = {
   // Simulate a corrupt/stale bonusRows cache that already claims row 2 — the row findNextBonusRow_
   // is about to hand out — so the patch's own-collision guard must trip instead of silently
   // clobbering or duplicating that entry.
-  fakeScriptCache_.put(bonusRowsCacheKey_('sheet-under-test'), JSON.stringify([{ rowIndex: 2, name: 'Ghost', type: 'Fellowship' }]));
-  fakeScriptCache_.put(bonusEntriesCacheKey_('sheet-under-test'), JSON.stringify([{ name: 'Ghost', nameNorm: 'ghost', type: 'Fellowship', dateIso: '2026-06-01', complete: true }]));
+  seedCurrentCache_(bonusRowsCacheKey_('sheet-under-test'), [{ rowIndex: 2, name: 'Ghost', type: 'Fellowship' }]);
+  seedCurrentCache_(bonusEntriesCacheKey_('sheet-under-test'), [{ name: 'Ghost', nameNorm: 'ghost', type: 'Fellowship', dateIso: '2026-06-01', complete: true }]);
 
   var result = addBonusEntry_(sheet, 'Little John', { type: 'Fellowship', whenIso: '2026-06-01', message: 'gathered with PAX' });
   assert.equal(result.ok, true);
   assert.equal(fakeScriptCache_.get(bonusRowsCacheKey_('sheet-under-test')), null);
   assert.equal(fakeScriptCache_.get(bonusEntriesCacheKey_('sheet-under-test')), null);
 })();
+
+// A cached value the code will treat as current, for the tests that plant a wrong one.
+function seedCurrentCache_(key, data) {
+  fakeScriptCache_.put('go30dash:bonusGen:sheet-under-test', 'g1');
+  fakeScriptCache_.put(key, JSON.stringify({ generation: 'g1', data: data }));
+}
 
 function makeLittleJohnFellowshipRow_() {
   return ['Little John', 1, '', 1, true, 'Fellowship', new Date(2026, 5, 1), 'old message', ''];
@@ -559,7 +565,7 @@ var LITTLE_JOHN_SNAPSHOT_ = { type: 'Fellowship', whenIso: '2026-06-01', message
   global.CacheService = { getScriptCache: function() { return fakeScriptCache_; } };
 
   var sheet = makeMockBonusSheet_(892, null, [makeLittleJohnFellowshipRow_()]);
-  fakeScriptCache_.put(bonusEntriesCacheKey_('sheet-under-test'), JSON.stringify([{ stale: true }]));
+  seedCurrentCache_(bonusEntriesCacheKey_('sheet-under-test'), [{ stale: true }]);
   var result = editBonusEntry_(sheet, 'Little John', 2, { type: 'Fellowship', whenIso: '2026-06-01', message: 'updated' }, LITTLE_JOHN_SNAPSHOT_);
   assert.equal(result.ok, true);
   assert.equal(fakeScriptCache_.get(bonusEntriesCacheKey_('sheet-under-test')), null);
@@ -646,7 +652,7 @@ var LITTLE_JOHN_SNAPSHOT_ = { type: 'Fellowship', whenIso: '2026-06-01', message
   global.CacheService = { getScriptCache: function() { return fakeScriptCache_; } };
 
   var sheet = makeMockBonusSheet_(892, null, [makeLittleJohnFellowshipRow_()]);
-  fakeScriptCache_.put(bonusEntriesCacheKey_('sheet-under-test'), JSON.stringify([{ stale: true }]));
+  seedCurrentCache_(bonusEntriesCacheKey_('sheet-under-test'), [{ stale: true }]);
   var result = clearBonusEntry_(sheet, 'Little John', 2, LITTLE_JOHN_SNAPSHOT_);
   assert.equal(result.ok, true);
   assert.equal(fakeScriptCache_.get(bonusEntriesCacheKey_('sheet-under-test')), null);
@@ -695,6 +701,77 @@ var LITTLE_JOHN_SNAPSHOT_ = { type: 'Fellowship', whenIso: '2026-06-01', message
   var sheet = makeMockBonusSheet_(892, null, [makeLittleJohnFellowshipRow_()]);
   assert.equal(findBonusRowByIdentity_(sheet, 'Little John', null, 2), null);
   assert.equal(findBonusRowByIdentity_(sheet, 'Little John', {}, 2), null);
+})();
+
+// ── a saved bonus is never hidden by an older cached copy (F3Go30-5c2a.21) ────────────
+// Runs `during` after the first multi-column read has taken its values but before the caller gets
+// them: a read that started before a save and finished (and cached) after it.
+function overlapFirstRead_(sheet, during) {
+  var realGetRange = sheet.getRange;
+  var fired = false;
+  sheet.getRange = function(row, col, numRows, numCols) {
+    var range = realGetRange(row, col, numRows, numCols);
+    var realGetValues = range.getValues;
+    range.getValues = function() {
+      var values = realGetValues();
+      if (!fired && numCols > 1) { fired = true; during(); }
+      return values;
+    };
+    return range;
+  };
+}
+
+var NEW_FELLOWSHIP_ = { type: 'Fellowship', whenIso: '2026-06-12', message: 'coffee', link: '' };
+
+(function testListReadOverlappingAnAddDoesNotHideTheNewEntry() {
+  fakeScriptCache_._store = {};
+  var sheet = makeMockBonusSheet_(892, null, [makeLittleJohnFellowshipRow_()]);
+  overlapFirstRead_(sheet, function() { addBonusEntry_(sheet, 'Little John', NEW_FELLOWSHIP_); });
+
+  listBonusEntriesForPax_(sheet, 'Little John', 'sheet-under-test'); // the overlapped read
+  var after = listBonusEntriesForPax_(sheet, 'Little John', 'sheet-under-test');
+  assert.deepEqual(after.map(function(e) { return e.message; }).sort(), ['coffee', 'old message']);
+})();
+
+(function testDashboardReadOverlappingAnAddDoesNotHideTheNewEntry() {
+  fakeScriptCache_._store = {};
+  var sheet = makeMockBonusSheet_(892, null, [makeLittleJohnFellowshipRow_()]);
+  overlapFirstRead_(sheet, function() { addBonusEntry_(sheet, 'Little John', NEW_FELLOWSHIP_); });
+
+  getAllBonusEntriesCached_(sheet, 'sheet-under-test'); // the overlapped read
+  assert.equal(getAllBonusEntriesCached_(sheet, 'sheet-under-test').length, 2);
+})();
+
+(function testARepeatedAddIsADuplicateEvenWhenTheCachedListIsOld() {
+  fakeScriptCache_._store = {};
+  var rows = [makeLittleJohnFellowshipRow_()];
+  var sheet = makeMockBonusSheet_(892, null, rows);
+  getAllBonusRowsCached_(sheet, 'sheet-under-test'); // cache: one entry
+  // A row the cache has not heard of, by whatever route.
+  sheet.getRange(3, 1).setValue('Little John');
+  sheet.getRange(3, 6, 1, 4).setValues([['Fellowship', new Date(2026, 5, 12), 'coffee', '']]);
+
+  var result = addBonusEntry_(sheet, 'Little John', NEW_FELLOWSHIP_);
+  assert.equal(result.duplicate, true);
+  assert.equal(result.rowIndex, 3);
+})();
+
+(function testAWriteIsFlushedBeforeTheCacheAdvancesAndTheLockReleases() {
+  fakeScriptCache_._store = {};
+  var sheet = makeMockBonusSheet_(892, null, [makeLittleJohnFellowshipRow_()]);
+  var events = [];
+  var realLock = global.LockService;
+  global.SpreadsheetApp = { flush: function() { events.push('flush'); } };
+  global.LockService = { getScriptLock: function() {
+    return { waitLock: function() {}, releaseLock: function() { events.push('release'); } };
+  } };
+  try {
+    addBonusEntry_(sheet, 'Little John', NEW_FELLOWSHIP_);
+  } finally {
+    delete global.SpreadsheetApp;
+    global.LockService = realLock;
+  }
+  assert.deepEqual(events, ['flush', 'release']);
 })();
 
 console.log('test_bonus_webapp.js: all assertions passed');

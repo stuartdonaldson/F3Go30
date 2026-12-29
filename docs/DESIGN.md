@@ -172,6 +172,12 @@ below is the rolling history window, never catalogued in either count):
 | 9 | Bonus rows (client shape) | CacheService `go30dash:bonusRows:` | whole sheet | `getAllBonusRowsCached_` | `invalidateBonusEntriesCache_`; onEdit wipe |
 | 10 | PAX rolling history window (streak/rollingAverage source, F3Go30-5uk2) | PropertiesService `go30hist:` | one `{namespace, PAX}` window | check-in/-1 write-through (`advancePaxHistoryDay_`), dashboard rebuild-on-miss/mismatch | `paxHistoryWindowMatchesTracker_` reconcile-on-read; nightly purge (per-scope inactivity pass + cross-namespace orphan sweep) |
 
+Caches #8 and #9 are stamped with a per-sheet generation (CacheService `go30dash:bonusGen:`).
+Reads take no lock, so one begun before a save can cache old data after it: a reader takes the
+generation before reading the sheet, a write moves it on after flushing, invalidation removes it,
+and a copy stamped with any other generation is ignored. The add-time duplicate and claim checks
+read the sheet, not the cache (F3Go30-5c2a.21).
+
 Four invalidation vocabularies touch these nine caches
 (`invalidateFullRosterCache_`, `invalidateBonusEntriesCache_`,
 `wipePaxCacheForSheet_`, `wipePaxCacheAndRelatedCachesForSheet_`) plus TTL,

@@ -513,6 +513,7 @@ function wipePaxCacheAndRelatedCachesForSheet_(sheetId) {
     cache.remove('go30dash:responsesValues:' + sheetId);
     cache.remove('go30dash:bonusEntries:' + sheetId);
     cache.remove('go30dash:bonusRows:' + sheetId);
+    cache.remove('go30dash:bonusGen:' + sheetId); // F3Go30-5c2a.21: voids a read still in flight
     // Tracker row2/row3 + Responses header layout blobs (trackerLayoutCacheKey_/
     // responsesLayoutCacheKey_) previously relied on their 6h TTL alone even for a structural
     // edit caught right here (a header-row edit fails tryPatchSinglePaxRow_te_'s row check and
