@@ -1,0 +1,28 @@
+/* Check-in celebrations, button level (F3Go30-koqf.2). Uses index.html's own tokens. */
+:root { --cel-gold-1: #ffd873; --cel-gold-2: #d99a06; }
+@media (prefers-color-scheme: dark) { :root { --cel-gold-2: #cf9414; } }
+canvas.cel-confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1100; }
+/* The yard is a see-through layer over the button row and the space just above it */
+.cel-yard { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; pointer-events: none; color: var(--text); }
+.cel-yard .back { position: absolute; left: -8px; right: -8px; padding: 0; top: 0; height: 70px; overflow: hidden; }
+.cel-yard .back .at { margin-left: 8px; }
+.cel-yard .at { position: absolute; width: 0; height: 0; display: flex; align-items: center; justify-content: center; line-height: 1; white-space: nowrap; }
+.cel-yard .at > div { position: relative; flex: none; opacity: 0; } /* nothing is left behind when the motion ends */
+.cel-yard svg { display: block; overflow: visible; }
+.cel-yard .arm { display: block; transform-origin: 50% 90%; }
+.cel-hc { display: inline-block; border: 2px solid currentColor; border-radius: 5px; padding: 0 5px; color: var(--brand); letter-spacing: 1px; }
+.cel-hc.big { border-width: 4px; border-radius: 9px; padding: 3px 10px; background: var(--card-bg); }
+.cel-puff { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--text-faint2); }
+.cel-say { display: block; padding: 5px 9px; border-radius: 12px 12px 12px 2px; background: var(--tooltip-bg); color: var(--tooltip-fg); font-weight: bold; }
+.cel-score { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; padding: 1px 4px; border-radius: 4px; background: var(--input-bg); color: var(--text); border: 2px solid var(--text); }
+.cel-score.big { width: 31px; height: 38px; }
+.cel-bite { display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--card-bg); box-shadow: -11px -5px 0 -2px var(--card-bg), 3px 12px 0 -2px var(--card-bg); }
+.cel-beam { display: block; width: 62px; background: linear-gradient(rgba(127,196,172,.75), rgba(127,196,172,.12)); clip-path: polygon(38% 0, 62% 0, 100% 100%, 0 100%); }
+.cel-spot { display: block; width: 44px; height: 44px; border-radius: 50%; filter: blur(5px); }
+.cel-yeti { color: #2a201a; } .cel-yeti path, .cel-yeti ellipse { fill: #2a201a; } .cel-yeti path[stroke-width] { fill: none; stroke: #2a201a; }
+@media (prefers-color-scheme: dark) { .cel-yard .cel-yeti, .cel-still .cel-yeti { filter: drop-shadow(0 0 1.500px #b7b0a2) drop-shadow(0 0 1px #b7b0a2); } }
+.cel-flag { position: absolute; left: 14px; top: -15px; font-size: 19px; }
+.cel-check { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--cal-done-bg); color: var(--cal-done-fg); }
+.cel-still { display: inline-block; margin-right: 6px; font-size: 16px; color: var(--text); }
+.cel-still .cel-hc { font-size: 11px; line-height: 13px; border-width: 1.5px; }
+.cel-mini svg { width: 18px; height: 18px; vertical-align: -4px; }

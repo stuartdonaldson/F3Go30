@@ -20,6 +20,8 @@
      stamping) by local dev and the Playwright live-check specs, and a placeholder CSP value
      would break every inline script there with no compensating benefit. -->
 <!-- CSP_META_INSERT_POINT -->
+<link rel="stylesheet" href="celebrations.css">
+<script defer src="celebrations.js"></script>
 <style>
   * { box-sizing: border-box; }
   :root {
@@ -3034,6 +3036,7 @@
     SITE_Q_NAME = cfg.siteQName;
     SITE_Q_EMAIL = cfg.siteQEmail;
     NAME_SPACE = cfg.nameSpace;
+    state.celebrationsOff = cfg.celebrations === false; // F3Go30-koqf.2, Config `Celebrations`
     BONUS_TYPE_CODES_ = cfg.bonusTypeCodes || [];
     BONUS_TYPE_CODE_BY_KEY_ = {};
     BONUS_TYPE_CODES_.forEach(function(code) { BONUS_TYPE_CODE_BY_KEY_[code.key] = code; });
@@ -3667,6 +3670,8 @@
     hideApiError_();
     setButtonLoading_(btn, true, 'Saving…');
     var status = valueToStatus_(value);
+    // F3Go30-koqf.2: before the board is patched. Celebration code must never block a check-in.
+    try { window.Celebrations.before(dateIso, value, btn); } catch (e) {}
     applyOwnDayWrite_(dateIso, value);
     state.locallyWrittenIso[dateIso] = status;
     // F3Go30-2hr6: the intent is persisted BEFORE the request exists, under the clientRequestId the
@@ -3754,6 +3759,7 @@
     patchCheckinSnapshot_(SAVED_IDENTITY_TOKEN, dateIso, status); // F3Go30-a747 — survive the next cold launch
     onLanded(status);
     armSignupReminder_(); // F3Go30-qy0m — a landed check-in is when the sign-up reminder may appear
+    try { window.Celebrations.after(dateIso, status); } catch (e) {} // F3Go30-koqf.2
   }
 
   function submitCheckin_(btn, day, value) {

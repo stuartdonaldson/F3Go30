@@ -70,7 +70,7 @@ function makeHarness_(opts) {
       return opts.fetchImpl(call, fetchCalls.length);
     },
     clock.setTimeout, clock.clearTimeout, clock.Date, AbortController, el,
-    { addEventListener: function() {} }, fakeLocalStorage, { onLine: true },
+    { addEventListener: function() {}, Celebrations: opts.celebrations }, fakeLocalStorage, { onLine: true },
     state, 'Test Q', 'q@example.test',
     function(dateIso, value) { calls.apply.push([dateIso, value]); },
     function(dateIso) { calls.revert.push(dateIso); },
@@ -219,6 +219,20 @@ function makeCheckinHarness_(monthGridImpl) {
     if (call.body.action === 'checkin') return Promise.reject(new TypeError('Failed to fetch'));
     return monthGridImpl(call);
   } });
+}
+
+// F3Go30-koqf.2 AC: celebration code that throws, at either call, leaves the check-in saved.
+async function testThrowingCelebrationLeavesCheckinSaved_() {
+  var thrown = 0;
+  var boom = function() { thrown++; throw new Error('celebration bug'); };
+  var h = makeHarness_({ celebrations: { before: boom, after: boom }, fetchImpl: function() { return json_({ ok: true }); } });
+  var landed = [];
+  h.submitCheckinWrite_({ btn: makeBtn_(), dayArg: 'today', dateIso: '2026-09-14', value: 1, onLanded: function(s) { landed.push(s); } });
+  await flush_(); await flush_();
+  assert.equal(thrown, 2, 'both calls ran');
+  assert.deepEqual(landed, ['done']);
+  assert.deepEqual(h.calls.revert, []);
+  assert.equal(h.calls.armReminder, 1);
 }
 
 function makeBtn_() {
@@ -581,6 +595,7 @@ async function testBonusRejectedPaxNameShowsWhichRuleFailed_() {
     testSupersededWriteAbandonsItsConfirmationSilently_, testSupersededBeforeConfirmationStartsNeverProbes_,
     testServerAnsweredErrorIsUnchanged_, testNoticeAndBannerAreIndependent_, testSuccessfulWriteIsUnchanged_,
     testCheckinWriteIntentIsRecordedBeforeSendAndJoinsTheRequest_, testCheckinWriteIntentSurvivesAFailedSend_,
+    testThrowingCelebrationLeavesCheckinSaved_,
     testBonusAddLandedShowsNoBannerAndRunsSuccessBody_, testBonusEditLandedSameMonthRequiresSameRow_,
     testBonusEditSameMonthIdenticalRowElsewhereIsNotLanded_, testBonusEditCrossMonthMatchesOnContentOnly_,
     testBonusMissingShowsTodaysBanner_, testBonusUnknownWhenEveryProbeLost_,

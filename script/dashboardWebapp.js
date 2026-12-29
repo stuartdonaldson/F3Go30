@@ -1149,6 +1149,16 @@ var MAX_STREAK_WINDOW_DAYS_ = 30;
 // boundary the same way the average itself already does.
 var DASHBOARD_DISPLAY_WINDOW_DAYS_ = 14;
 
+// F3Go30-koqf.2: the viewer's own priorMonthDayValues carries a whole month, because the
+// celebration rules (beat last month, streaks across a month end) need all of it.
+var VIEWER_PRIOR_DAYS_ = 31;
+
+// The part of a history window that precedes the viewed month's reported days.
+function priorMonthLead_(historyValues, dayCount) {
+  var history = historyValues || [];
+  return history.slice(0, history.length - Math.min(history.length, dayCount));
+}
+
 // F3Go30-nhge.1: first index where a PAX has a genuine check-in day (present, 1, or missed, 0)
 // — used to anchor the score %% denominator so a mid-month joiner isn't penalized for days
 // before they were enrolled. Only matches 1/0; a leading -1 (explicit absence) does not anchor.
@@ -1193,9 +1203,7 @@ function buildDashboardPaxRow_(name, team, score, rawScore, streak, dayValues, t
   // the 1:1 alignment with dayValues/dayDates that both server and client assume. Splitting the
   // window at the overlap keeps every day of the viewed month represented, with whatever
   // cross-month lead is available in front of it.
-  var historyForPadding = historyValues || [];
-  var overlapWithMonth = Math.min(historyForPadding.length, dayValues.length);
-  var priorMonthLead = historyForPadding.slice(0, historyForPadding.length - overlapWithMonth);
+  var priorMonthLead = priorMonthLead_(historyValues, dayValues.length);
   var averagedHistory = buildRollingAverage_(priorMonthLead.concat(dayValues), ROLLING_AVERAGE_WINDOW_DAYS_);
   // F3Go30-uz9e.1: the prior-month tail of historyValues, same source userRollingAverage's
   // padding used to be built from viewer-only — every board row gets it now, so the pax-detail
@@ -1535,6 +1543,7 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
   var bonusEntriesByPax = groupBonusEntriesByPax_dw_(bonusEntries);
   var allPaxRows = [];
   var userRow = null;
+  var userPriorLead = [];
   identity.trackerValues.forEach(function(row, idx) {
     var name = row[TRACKER_NAME_COL_];
     if (!String(name || '').trim()) return;
@@ -1563,7 +1572,10 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
     );
     paxRow.bonusByTypeSeries = bonusSeries;
     allPaxRows.push(paxRow);
-    if (idx === identity.rowIndex) { userRow = paxRow; }
+    if (idx === identity.rowIndex) {
+      userRow = paxRow;
+      userPriorLead = priorMonthLead_(historyValues, dayValues.length);
+    }
   });
   var rosterLoopMs = Date.now() - tRosterLoop0;
 
@@ -1595,7 +1607,7 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
     // needed here anymore (that used to run a second, potentially cache-missing lookup for the
     // viewer alone).
     userRollingAverage = userRow.rollingAverage;
-    priorMonthTail = userRow.priorMonthDayValues;
+    priorMonthTail = userPriorLead.slice(-VIEWER_PRIOR_DAYS_);
 
     // F3Go30-5uk2: userRow (built inside the roster loop above) already carries a cross-month
     // streak/maxStreak30 via getPaxHistoryWindowValues_ — the same PaxCache history window used
@@ -1654,7 +1666,7 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
     result.daySegments = userRow.daySegments;
     result.rollingAverage = userRollingAverage;
     // Trailing raw values (0/1/-1) from the end of the previous month's tracker, up to
-    // DASHBOARD_DISPLAY_WINDOW_DAYS_-1 of them — lets the client pad the rolling-average
+    // VIEWER_PRIOR_DAYS_ of them — lets the client pad the rolling-average
     // chart's display window across a month boundary the same way userRollingAverage's own
     // averaging already does, instead of showing a sparse few-point chart on early-month days.
     result.priorMonthDayValues = priorMonthTail;

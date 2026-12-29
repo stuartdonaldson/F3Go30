@@ -495,6 +495,15 @@ var { upsertPaxGoalsForMonth_: upsertPaxGoalsForMonth_dwTest_ } = require('../sc
   assert.deepEqual(row.priorMonthDayValues, []);
 })();
 
+// F3Go30-koqf.2: the Config `Celebrations` switch — on unless the row says off.
+(function testCheckinClientConfigCelebrationsSwitch() {
+  [[[], true], [[['Celebrations', 'on', '']], true], [[['Celebrations', ' OFF ', '']], false]].forEach(function(c) {
+    global.openConfigSheet = function() { return makeFakeConfigSheet_test_(c[0]); };
+    assert.equal(checkinClientConfig_dw_({}, null).celebrations, c[1], JSON.stringify(c[0]));
+  });
+  delete global.openConfigSheet;
+})();
+
 // ── getCachedTrackerLayoutOnly_ ──────────────────────────────────────────
 // This is the fast-path check getPriorMonthTailValues_ uses to decide whether it can skip
 // SpreadsheetApp.openById entirely on a repeat view of a prior month's tracker.
@@ -4491,6 +4500,9 @@ console.log('test_dashboard_webapp.js: bonus write-through cache assertions pass
   assert.equal(result.ok, true);
   assert.equal(result.streak, 30, 'current streak stays capped at MAX_STREAK_WINDOW_DAYS_');
   assert.equal(result.maxStreak30, 30);
+  // F3Go30-koqf.2: the viewer gets a whole prior month for the celebration rules; board rows stay 13.
+  assert.equal(result.priorMonthDayValues.length, 31);
+  assert.equal(result.myTeam[0].priorMonthDayValues.length, 13);
 
   delete global.SpreadsheetApp;
   global.resolveContextDate_ = function() { return new Date(); };

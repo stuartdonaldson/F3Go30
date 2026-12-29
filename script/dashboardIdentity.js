@@ -1484,7 +1484,7 @@ function checkinClientConfig_dw_(spreadsheet, contextDateOverride) {
   // this used to run it 2x (getConfigValue_dw_ x2, each with no pre-fetched `data`) before the
   // announcement splash added a 3rd. A slow/dropped read here is exactly the kind of extra
   // latency a PAX would feel as "sync taking forever" on every app open.
-  var siteQConfig = {}, nameSpaceConfig = {}, announcement = null;
+  var siteQConfig = {}, nameSpaceConfig = {}, celebrationsConfig = {}, announcement = null;
   var configRows = null;
   try {
     var configSheet = openConfigSheet(spreadsheet);
@@ -1495,6 +1495,7 @@ function checkinClientConfig_dw_(spreadsheet, contextDateOverride) {
   try {
     siteQConfig = getConfigValue_dw_(spreadsheet, 'Site Q', configRows) || {};
     nameSpaceConfig = getConfigValue_dw_(spreadsheet, 'NameSpace', configRows) || {};
+    celebrationsConfig = getConfigValue_dw_(spreadsheet, 'Celebrations', configRows) || {};
   } catch (e) {
     // fall through with the {} defaults below
   }
@@ -1510,6 +1511,8 @@ function checkinClientConfig_dw_(spreadsheet, contextDateOverride) {
     siteQName: siteQConfig.primary || 'Site Q',
     siteQEmail: siteQConfig.secondary || '',
     nameSpace: nameSpaceConfig.primary || 'F3 Go30',
+    // F3Go30-koqf.2: on unless the Config row says off.
+    celebrations: String(celebrationsConfig.primary || '').trim().toLowerCase() !== 'off',
   };
   if (announcement) cfg.announcement = announcement;
   return cfg;
