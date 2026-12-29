@@ -1,0 +1,47 @@
+# Celebrations
+
+Status: designed, not built (F3Go30-koqf). Decision on state: `adr/025-celebrations-derived-on-the-phone.md`.
+Mock-up: `static-pages/src/inspire/checkin-celebrations.html` (delete once the feature ships).
+
+## Milestones
+
+| Moment | Rule | Level |
+|---|---|---|
+| Daily hit, daily miss | a check-in for today or yesterday; older days get a plain checkmark | button |
+| Second miss in a row | calm line, no joke | button |
+| Streak broke | a miss ending a run of 5 or more | button |
+| Streak | 5, 10, 20 or 30 hits in a row; can repeat in a month after a broken run | 5, 10: slide-up; 20, 30: pop-up |
+| Complete week | all seven days Sunday–Saturday are hits, counted across a month end; late entries count | slide-up |
+| Halfway | hits reach half the month's days, rounded up | pop-up |
+| Beat last month | first hit above last month's total, when that total is 10 or more | pop-up |
+| Bonus saved | a new entry that is complete and counts; errors, edits and entries earning no point get nothing | slide-up |
+| Go30 complete | every day of the month is a hit | full screen |
+
+Levels: **button** (animation at the check-in button), **slide-up** (from the bottom), **pop-up**
+(middle of the screen), **full screen**.
+
+## Behaviour
+
+- One celebration per check-in: the highest level leads and the others are listed under it. A
+  milestone replaces the daily animation.
+- Button animations play on the check-in screen. Higher levels play on the check-in or dashboard
+  screen. Nothing plays over an open form or pop-up.
+- Days not known to the phone are never treated as earning a milestone.
+- Reduced motion shows a still icon and the line.
+- A site-wide Config switch `Celebrations` (on/off) turns the feature off without a redeploy.
+- Telemetry: one record per milestone, shown or skipped with a reason; none for daily animations.
+
+## Daily variations
+
+Seventeen variations (10 hit, 7 miss; 7 of them rare) as listed in the mock-up. The pick is
+derived from the date and the PAX name, so a re-tap repeats it and nothing is stored.
+
+## Build notes
+
+- `static-pages/src/celebrations.js` and `.css`, loaded with a deferred script tag; `index.html`
+  gains that tag and two guarded calls. A failure in celebration code must never block or revert
+  a check-in.
+- The mock-up's hooks into the app are not to be copied; see the review findings on the F3Go30-koqf
+  build tasks.
+- `computeStreakLocal_` reads `null` as a broken streak and the month grid includes future days:
+  convert blanks to `''` and cut at today first.
