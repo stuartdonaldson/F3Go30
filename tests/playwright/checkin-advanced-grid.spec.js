@@ -29,12 +29,10 @@
 const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
-const http = require('http');
 const crypto = require('crypto');
-const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_ } = require('./live-check-helpers.js');
+const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
-const STATIC_DIR = path.join(ROOT, 'static-pages', 'src');
 
 // NoSadClown is a disposable automation-only fixture (same one demo-screenshots.spec.js drives
 // destructively via real check-ins/bonus edits) — safe to write to and clear here too.
@@ -47,21 +45,6 @@ function loadSettings() {
   const p = path.join(ROOT, 'local.settings.json');
   if (!fs.existsSync(p)) throw new Error('local.settings.json not found');
   return JSON.parse(fs.readFileSync(p, 'utf8'));
-}
-
-/** Minimal static file server — origin is http://127.0.0.1:<port>, unrelated to any GAS host. */
-function startStaticServer() {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const file = path.join(STATIC_DIR, req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0]);
-      fs.readFile(file, (err, data) => {
-        if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(data);
-      });
-    });
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
 }
 
 function isoDate(d) {
@@ -89,7 +72,7 @@ test.describe('Advanced calendar grid (client, live SIT)', () => {
     sessionGuid = crypto.randomUUID();
     await ensureFixturePaxIdentified_(request, execUrl, DEMO_PAX, sessionGuid);
 
-    server = await startStaticServer();
+    server = await startStaticServer_();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
   });
 

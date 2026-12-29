@@ -17,30 +17,15 @@
 const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
-const http = require('http');
+const { startStaticServer_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
-const STATIC_DIR = path.join(ROOT, 'static-pages', 'src');
 
 // Any well-formed /exec URL works — every request to it is intercepted below, so this is only
 // ever an origin for the page to aim at.
 const FAKE_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycb-transport-resilience-test/exec';
 
 test.use({ storageState: undefined, viewport: { width: 390, height: 844 }, headless: true });
-
-function startStaticServer() {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const file = path.join(STATIC_DIR, req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0]);
-      fs.readFile(file, (err, data) => {
-        if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(data);
-      });
-    });
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
-}
 
 function jsonBody(route, payload) {
   return route.fulfill({
@@ -56,7 +41,7 @@ test.describe('Client transport resilience (F3Go30-313u)', () => {
   let server;
 
   test.beforeAll(async () => {
-    server = await startStaticServer();
+    server = await startStaticServer_();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
   });
 

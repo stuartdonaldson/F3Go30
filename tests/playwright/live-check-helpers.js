@@ -135,23 +135,24 @@ async function clickThroughAnnouncement_(locator, opts) {
 }
 
 /**
- * Serves static-pages/src over loopback so a spec drives the CURRENT source (not whatever
- * GitHub Pages has propagated) against the live backend. The one shared implementation
- * (F3Go30-8naq.6): nine older specs still carry their own hand-copied startStaticServer — flagged
- * for consolidation onto this, not migrated here.
+ * Serves static-pages/src (or `dir`, e.g. a built copy) over loopback so a spec drives the CURRENT
+ * source (not whatever GitHub Pages has propagated). The one implementation: the content type
+ * matters, a browser refuses a stylesheet served as text/html.
  * @returns {Promise<import('http').Server>} listening on an ephemeral 127.0.0.1 port.
  */
-function startStaticServer_() {
+function startStaticServer_(dir) {
   const http = require('http');
   const fs = require('fs');
   const path = require('path');
-  const staticDir = path.resolve(__dirname, '../..', 'static-pages', 'src');
+  const staticDir = dir || path.resolve(__dirname, '../..', 'static-pages', 'src');
+  const types = { '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const rel = req.url.split('?')[0];
-      fs.readFile(path.join(staticDir, rel === '/' ? '/index.html' : rel), (err, data) => {
+      const file = path.join(staticDir, rel === '/' ? '/index.html' : rel);
+      fs.readFile(file, (err, data) => {
         if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'text/html; charset=utf-8' });
         res.end(data);
       });
     });

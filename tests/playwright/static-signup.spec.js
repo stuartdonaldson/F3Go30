@@ -22,11 +22,9 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const http = require('http');
-const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_ } = require('./live-check-helpers.js');
+const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, startStaticServer_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
-const STATIC_DIR = path.join(ROOT, 'static-pages', 'src');
 
 // A dedicated fixture PAX, distinct from every other spec's fixtures so this file's repeated
 // signup saves don't clobber another spec's row. Idempotent: re-running "new signup" below just
@@ -88,21 +86,6 @@ function loadSettings() {
   const p = path.join(ROOT, 'local.settings.json');
   if (!fs.existsSync(p)) throw new Error('local.settings.json not found');
   return JSON.parse(fs.readFileSync(p, 'utf8'));
-}
-
-/** Minimal static file server — origin is http://127.0.0.1:<port>, unrelated to any GAS host. */
-function startStaticServer() {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const file = path.join(STATIC_DIR, req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0]);
-      fs.readFile(file, (err, data) => {
-        if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(data);
-      });
-    });
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
 }
 
 /** Fills the su- prefixed team/who/what/how block once su-step-info is showing. Mirrors
@@ -185,7 +168,7 @@ test.describe('Static signup front end (client, live SIT) — F3Go30-833s.12', (
       }
     }
 
-    server = await startStaticServer();
+    server = await startStaticServer_();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
   });
 

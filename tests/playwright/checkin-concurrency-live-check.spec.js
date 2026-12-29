@@ -21,12 +21,10 @@
 const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
-const http = require('http');
 const crypto = require('crypto');
-const { dismissAnnouncementIfPresent_, ensureFixturePaxIdentified_ } = require('./live-check-helpers.js');
+const { dismissAnnouncementIfPresent_, ensureFixturePaxIdentified_, startStaticServer_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
-const STATIC_DIR = path.join(ROOT, 'static-pages', 'src');
 const DEMO_PAX = { f3Name: 'NoSadClown', email: 'nosadclown@example.com' };
 const LIVE_ROUND_TRIP_MS = 30000;
 
@@ -41,20 +39,6 @@ function loadSettings() {
 
 function isoDate(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-}
-
-function startStaticServer() {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const file = path.join(STATIC_DIR, req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0]);
-      fs.readFile(file, (err, data) => {
-        if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(data);
-      });
-    });
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
 }
 
 test.describe('Cross-day checkin burst: global concurrency cap + no stuck "Saving…" label', () => {
@@ -85,7 +69,7 @@ test.describe('Cross-day checkin burst: global concurrency cap + no stuck "Savin
     baselineToday = json.todayStatus || null;
     baselineYesterday = json.yesterdayStatus || null;
 
-    server = await startStaticServer();
+    server = await startStaticServer_();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
   });
 
