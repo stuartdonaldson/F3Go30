@@ -9,7 +9,7 @@ does not walk `inspire/`. Open `inspire/index.html` directly in a browser.
 
 `inspire/checkin-celebrations.html` is the newer design: the same moments on the real check-in
 screen, with a review panel and a pretend backend. Where the two differ, it supersedes this
-playground (no miss overlay, no badge screens, new complete-week moment). Its app copy is frozen at
+playground (four levels from the button to the whole screen, no miss overlay, new complete-week moment). Its app copy is frozen at
 the commit named in its header comment, so it drifts as `index.html` changes.
 
 ## What it demonstrates
