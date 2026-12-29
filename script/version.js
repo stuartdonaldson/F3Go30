@@ -1,6 +1,6 @@
 // F3 Go30 Tracker — version info
-const APP_VERSION      = '2.6.13.3';
-const APP_VERSION_DATE = '2026-12-29T19:53:11.950Z';
+const APP_VERSION      = '2.6.13.4';
+const APP_VERSION_DATE = '2026-12-29T23:21:08.422Z';
 const APP_AUTHOR       = 'Stuart Donaldson (F3 Little John)';
 const APP_CONTACT      = 'stu@asyn.com';
 const APP_DEPLOY_TARGET  = 'TEST';
