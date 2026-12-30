@@ -17,13 +17,18 @@ var CHECKIN_FUNCTIONS_ = [
   'hideApiError_', 'setButtonLoading_', 'valueToStatus_', 'monthKeyOf_', 'parseIsoDate_', 'showApiError_',
   'submitCheckinWrite_', 'ackCheckinWrite_', 'checkinProbe_', 'confirmCheckinWrite_', 'setWriteConfirmNotice_',
   'bonusProbe_', 'applyBonusSaved_', 'confirmBonusWrite_', 'submitBonusSave_', 'armSignupReminderAfter_',
+  // F3Go30-4zjj: the stored-check-in and resend functions
+  'readLocal_', 'writeLocal_', 'statusToValue_', 'formatNavDate_', 'pendingStoreKey_', 'pendingOwner_', 'pendingKeyFor_',
+  'loadPendingCheckins_', 'savePendingCheckins_', 'rememberPendingCheckin_', 'forgetPendingCheckin_', 'unsavedDays_',
+  'isLatestTap_', 'failCheckinWrite_', 'noteResend_', 'resendPendingCheckins_', 'resendOne_',
 ];
 
 function makeHarness_(opts) {
   opts = opts || {};
   var src = readStaticPage_();
   // bonusFormGen_ / BONUS_ERROR_TEXT_ are file-level vars the extracted bonus functions close over.
-  var body = 'var SIGNUP_REMINDER_CELEBRATION_MAX_MS_ = 8000; var bonusFormGen_ = 0; var BONUS_ERROR_TEXT_ = { locked: "Bonus Tracker is busy right now", invalid_link: "bad link", pax_not_new: "not new" };\n' +
+  var body = 'var resendingCheckins_ = false; var resendNotes_ = {}; var PENDING_CHECKIN_MAX_AGE_MS_ = 72 * 3600000; var CAL_STATUS_LABELS_ = { done: "Hit it", missed: "Missed it", pending: "No check-in", absent: "Failed" };\n' +
+    'var SIGNUP_REMINDER_CELEBRATION_MAX_MS_ = 8000; var bonusFormGen_ = 0; var BONUS_ERROR_TEXT_ = { locked: "Bonus Tracker is busy right now", invalid_link: "bad link", pax_not_new: "not new" };\n' +
     extractFunction_(src, 'hashString_') + '\n' + extractTransportBlock_(src) + '\n' +
     CHECKIN_FUNCTIONS_.map(function(n) { return extractFunction_(src, n); }).join('\n');
 
@@ -48,8 +53,8 @@ function makeHarness_(opts) {
     locallyWrittenIso: {}, writeGenByIso_: {}, board: {}, pendingSelfWrites: {}, calMonthKey: '2026-09',
     monthGrid: [], lastEditedDayIso: null,
   };
-  var calls = { bonusInvalidate: [], bonusClosed: 0, bonusList: 0, bonusReport: [], revert: [], apply: [], boardMonthGrid: 0, snapshotPatch: [] };
-  var fakeLocalStorage = makeFakeLocalStorage_();
+  var calls = { bonusInvalidate: [], bonusClosed: 0, bonusList: 0, bonusReport: [], revert: [], apply: [], boardMonthGrid: 0, snapshotPatch: [], paints: [] };
+  var fakeLocalStorage = opts.localStorage || makeFakeLocalStorage_();
 
   var factory = new Function(
     'WEBAPP_URL', 'CMD_', 'NS_', 'CONTEXT_DATE_', 'STATIC_BUILD_VERSION_',
@@ -57,9 +62,11 @@ function makeHarness_(opts) {
     'state', 'SITE_Q_NAME', 'SITE_Q_EMAIL', 'applyOwnDayWrite_', 'revertOwnDayWrite_', 'boardMonthGrid_',
     'loadDashboard_', 'loadCalMonth_', 'loadBonusList_', 'isoDate_', 'patchCheckinSnapshot_', 'SAVED_IDENTITY_TOKEN', 'armSignupReminder_',
     'invalidateMonthCacheFor_', 'closeBonusForm_', 'reportBonusSaveOutcome_',
+    'paintCheckinDay_', 'paintPendingMarks_', 'shownStatusFor_',
     body +
     '\nreturn { confirmWrite_: confirmWrite_, submitCheckinWrite_: submitCheckinWrite_, checkinProbe_: checkinProbe_,' +
     '\n  hideApiError_: hideApiError_, setWriteConfirmNotice_: setWriteConfirmNotice_, bonusProbe_: bonusProbe_,' +
+    '\n  resendPendingCheckins_: resendPendingCheckins_, loadPendingCheckins_: loadPendingCheckins_,' +
     '\n  submitBonusSave_: submitBonusSave_, bumpBonusFormGen_: function() { bonusFormGen_++; } };'
   );
   var fns = factory(
@@ -80,7 +87,10 @@ function makeHarness_(opts) {
     function() { calls.armReminder = (calls.armReminder || 0) + 1; },
     function(iso) { calls.bonusInvalidate.push(iso); },
     function() { calls.bonusClosed++; },
-    function(rowIndex, whenIso) { calls.bonusReport.push([rowIndex, whenIso]); }
+    function(rowIndex, whenIso) { calls.bonusReport.push([rowIndex, whenIso]); },
+    function(dateIso, status) { calls.paints.push([dateIso, status]); },
+    function() {},
+    function() { return 'pending'; } // the status on screen before the tap
   );
 
   return Object.assign(fns, {
@@ -225,12 +235,12 @@ function makeCheckinHarness_(monthGridImpl) {
 async function testThrowingCelebrationLeavesCheckinSaved_() {
   var thrown = 0;
   var boom = function() { thrown++; throw new Error('celebration bug'); };
-  var h = makeHarness_({ celebrations: { before: boom, after: boom }, fetchImpl: function() { return json_({ ok: true }); } });
-  var landed = [];
-  h.submitCheckinWrite_({ btn: makeBtn_(), dayArg: 'today', dateIso: '2026-09-14', value: 1, onLanded: function(s) { landed.push(s); } });
+  var h = makeHarness_({ celebrations: { before: boom, tap: boom, after: boom, failed: boom }, fetchImpl: function() { return json_({ ok: true }); } });
+  var s = submit_(h, '2026-09-14', 1);
   await flush_(); await flush_();
-  assert.equal(thrown, 2, 'both calls ran');
-  assert.deepEqual(landed, ['done']);
+  assert.equal(thrown, 3, 'every call ran');
+  assert.deepEqual(s.painted(), ['done']);
+  assert.deepEqual(h.loadPendingCheckins_(), {}, 'confirmed, so no longer stored');
   assert.deepEqual(h.calls.revert, []);
   assert.equal(h.calls.armReminder, 1);
 }
@@ -239,12 +249,12 @@ function makeBtn_() {
   return { dataset: {}, textContent: 'Yes', disabled: false };
 }
 
-function submit_(h, dateIso, value, onLanded) {
+function submit_(h, dateIso, value, dayArg) {
   var btn = makeBtn_();
-  var landed = [];
-  h.submitCheckinWrite_({ btn: btn, dayArg: 'today', dateIso: dateIso, value: value,
-    onLanded: function(status) { landed.push(status); if (onLanded) onLanded(status); } });
-  return { btn: btn, landed: landed };
+  h.submitCheckinWrite_({ btn: btn, dayArg: dayArg || 'today', dateIso: dateIso, value: value });
+  return { btn: btn, painted: function() {
+    return h.calls.paints.filter(function(p) { return p[0] === dateIso; }).map(function(p) { return p[1]; });
+  } };
 }
 
 async function settle_(h) {
@@ -268,12 +278,13 @@ async function testTransportFailedButLandedShowsNoBannerAndKeepsValue_() {
   assert.equal(h.el('apiErrorBanner').hidden, true, 'no error banner at any point');
   assert.deepEqual(h.calls.revert, [], 'the optimistic value is kept');
   assert.equal(h.state.locallyWrittenIso['2026-09-14'], 'done');
-  assert.deepEqual(s.landed, ['done'], 'the landed write runs the same ack + render as a normal success');
+  assert.deepEqual(s.painted(), ['done'], 'painted at the tap; confirmation repaints nothing');
+  assert.deepEqual(h.loadPendingCheckins_(), {});
   assert.deepEqual(h.calls.snapshotPatch, [['tok-lj', '2026-09-14', 'done']], 'F3Go30-a747: a landed write is patched into the cold-launch snapshot');
   assert.equal(h.state.lastEditedDayIso, '2026-09-14');
   assert.equal(h.state.writeGenByIso_['2026-09-14'], 0);
   assert.equal(h.el('writeConfirmNotice').hidden, true, 'the confirming notice is hidden again');
-  assert.equal(s.btn.dataset.saving, undefined, 'the button is released');
+  assert.equal(s.btn.textContent, 'Yes', 'no "Saving…" label');
   var recs = h.errorRecords();
   assert.equal(recs.length, 1, 'exactly one kind:error record');
   assert.equal(recs[0].action, 'checkin');
@@ -293,7 +304,8 @@ async function testButtonReleasedAndNoticeShownWhileConfirming_() {
   });
   var s = submit_(h, '2026-09-14', 1);
   await flush_(); await flush_();
-  assert.equal(s.btn.dataset.saving, undefined, 'the loading state ends when the POST settles, not when the confirmation does');
+  assert.equal(s.btn.disabled, false, 'the button is never locked');
+  assert.equal(Object.keys(h.loadPendingCheckins_()).length, 1, 'stored until confirmed');
   assert.equal(h.el('writeConfirmNotice').hidden, false, 'the calm notice shows while confirming');
   assert.equal(h.el('apiErrorBanner').hidden, true);
   release();
@@ -308,10 +320,11 @@ async function testTransportFailedAndNotLandedShowsTheSameBannerAndReverts_() {
   assert.equal(h.el('apiErrorBanner').hidden, false);
   assert.equal(h.el('apiErrorHeadline').textContent, 'Couldn’t reach the server.', 'the original transport banner copy');
   assert.match(h.el('apiErrorDetail').textContent, /Error: .*/);
-  assert.deepEqual(h.calls.revert, ['2026-09-14']);
+  assert.deepEqual(h.calls.apply[h.calls.apply.length - 1], ['2026-09-14', null], 'the server answer is put back');
   assert.deepEqual(h.calls.snapshotPatch, [], 'F3Go30-a747 AC5: a reverted write never reaches the snapshot');
   assert.equal(h.state.locallyWrittenIso['2026-09-14'], undefined);
-  assert.deepEqual(s.landed, []);
+  assert.deepEqual(s.painted(), ['done', 'pending']);
+  assert.equal(Object.keys(h.loadPendingCheckins_()).length, 1, 'kept for a later resend');
   assert.equal(h.el('writeConfirmNotice').hidden, true);
   var recs = h.errorRecords();
   assert.equal(recs.length, 1, 'showApiError_ captures it — no double capture');
@@ -325,7 +338,7 @@ async function testConfirmationExhaustedIsConservative_() {
   submit_(h, '2026-09-14', 1);
   await settle_(h);
   assert.equal(h.el('apiErrorBanner').hidden, false, 'unknown behaves like missing');
-  assert.deepEqual(h.calls.revert, ['2026-09-14']);
+  assert.deepEqual(h.calls.apply[h.calls.apply.length - 1], ['2026-09-14', null], 'the last confirmed value is put back');
   var recs = h.errorRecords();
   assert.equal(recs.length, 1);
   assert.equal(recs[0].confirmOutcome, 'unknown');
@@ -340,12 +353,11 @@ async function testSupersededWriteAbandonsItsConfirmationSilently_() {
   });
   var s = submit_(h, '2026-09-14', 1);
   await flush_(); await flush_();
-  h.state.locallyWrittenIso['2026-09-14'] = 'missed'; // a newer tap on the same day owns it now
+  h.state.unsavedByIso_['2026-09-14'].id = 'a-newer-tap';
   release();
   await settle_(h);
   assert.equal(h.el('apiErrorBanner').hidden, true, 'no banner');
-  assert.deepEqual(h.calls.revert, [], 'no revert');
-  assert.deepEqual(s.landed, [], 'no ack');
+  assert.deepEqual(s.painted(), ['done'], 'nothing repainted');
   assert.equal(h.el('writeConfirmNotice').hidden, true, 'the notice is hidden');
   assert.equal(h.errorRecords().length, 0);
 }
@@ -353,11 +365,10 @@ async function testSupersededWriteAbandonsItsConfirmationSilently_() {
 async function testSupersededBeforeConfirmationStartsNeverProbes_() {
   var h = makeCheckinHarness_(function() { return json_(grid_('2026-09-14', 'done')); });
   submit_(h, '2026-09-14', 1);
-  h.state.locallyWrittenIso['2026-09-14'] = 'missed'; // synchronous, before the POST rejection lands
+  h.state.unsavedByIso_['2026-09-14'].id = 'a-newer-tap'; // synchronous, before the POST rejection lands
   await settle_(h);
   assert.equal(h.fetchCallsFor('monthGrid').length, 0, 'no probe for a write that is already superseded');
   assert.equal(h.el('apiErrorBanner').hidden, true);
-  assert.deepEqual(h.calls.revert, []);
 }
 
 async function testServerAnsweredErrorIsUnchanged_() {
@@ -372,8 +383,8 @@ async function testServerAnsweredErrorIsUnchanged_() {
   assert.equal(h.fetchCallsFor('monthGrid').length, 0, 'a server that answered is not confirmed by read-back');
   assert.equal(h.el('apiErrorBanner').hidden, false);
   assert.equal(h.el('apiErrorHeadline').textContent, 'Something went wrong.');
-  assert.deepEqual(h.calls.revert, ['2026-09-14']);
-  assert.deepEqual(s.landed, []);
+  assert.deepEqual(s.painted(), ['done', 'pending'], 'the last confirmed value is restored on screen');
+  assert.deepEqual(h.loadPendingCheckins_(), {}, 'a rejection is final: nothing to resend');
   var recs = h.errorRecords();
   assert.equal(recs.length, 1);
   assert.equal(recs[0].confirmOutcome, undefined);
@@ -390,11 +401,107 @@ function testNoticeAndBannerAreIndependent_() {
   assert.equal(h.el('writeConfirmNotice').hidden, false, 'hideApiError_ must not touch the notice');
 }
 
+// ── F3Go30-4zjj: quick re-taps, the stored check-in, and the resend ─────────────────────────────
+
+/** checkin POSTs are held until released with a chosen reply. */
+function makeHeldHarness_() {
+  var held = [];
+  var h = makeHarness_({ fetchImpl: function(call) {
+    if (call.body.action !== 'checkin') return json_({ ok: true });
+    return new Promise(function(resolve) { held.push(function(body) { resolve({ ok: true, status: 200, json: function() { return Promise.resolve(body); } }); }); });
+  } });
+  h.reply = async function(body) { held.shift()(body); for (var i = 0; i < 6; i++) await flush_(); };
+  return h;
+}
+
+async function testReplyForASupersededTapRepaintsNothing_() {
+  var h = makeHeldHarness_();
+  var s = submit_(h, '2026-09-14', 1);
+  submit_(h, '2026-09-14', 0);
+  assert.deepEqual(s.painted(), ['done', 'missed'], 'each tap paints at once');
+  await h.reply({ ok: true }); // the Hit
+  assert.deepEqual(s.painted(), ['done', 'missed']);
+  assert.equal(Object.keys(h.loadPendingCheckins_()).length, 1, 'the Miss is still unconfirmed');
+  await h.reply({ ok: false, error: 'boom' }); // the Miss
+  assert.deepEqual(s.painted(), ['done', 'missed', 'done'], 'a failure restores what was last confirmed');
+}
+
+async function testTwoDaysAreStoredBeforeEitherIsSent_() {
+  var stored = [];
+  var storage = makeFakeLocalStorage_();
+  var h = makeHarness_({ localStorage: storage, fetchImpl: function() { stored.push(Object.keys(h.loadPendingCheckins_()).length); return new Promise(function() {}); } });
+  submit_(h, '2026-09-14', 1);
+  submit_(h, '2026-09-13', 0, 'yesterday');
+  assert.equal(h.fetchCallsFor('checkin').length, 1, 'one write in flight at a time');
+  assert.equal(Object.keys(h.loadPendingCheckins_()).length, 2, 'both already stored');
+}
+
+/** A page relaunched with one stored Hit for 2026-09-14 (screen then showed blank). */
+async function relaunch_(serverStatus, opts) {
+  opts = opts || {};
+  var storage = makeFakeLocalStorage_();
+  var first = makeHarness_({ localStorage: storage, fetchImpl: function() { return new Promise(function() {}); } });
+  submit_(first, '2026-09-14', 1);
+  var h = makeHarness_({ localStorage: storage, fetchImpl: function(call) {
+    if (call.body.action === 'monthGrid') return json_(grid_('2026-09-14', serverStatus));
+    return json_({ ok: true });
+  } });
+  if (opts.f3Name) h.state.f3Name = opts.f3Name;
+  if (opts.ageMs) h.clock.advance(opts.ageMs);
+  h.resendPendingCheckins_();
+  for (var i = 0; i < 12; i++) await flush_();
+  return h;
+}
+
+async function testMissingCheckinIsResentByDateAndAnnounced_() {
+  var h = await relaunch_('pending');
+  var sent = h.fetchCallsFor('checkin');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.day, '2026-09-14', 'the actual date, never "today"');
+  assert.equal(sent[0].body.value, 1);
+  assert.match(h.el('resendNotice').textContent, /had not saved\. It is saved now\./);
+  assert.equal(h.el('resendNotice').hidden, false);
+  assert.deepEqual(h.loadPendingCheckins_(), {});
+}
+
+async function testNightlyFailedMarkOnABlankIsStillResent_() {
+  var h = await relaunch_('absent');
+  assert.equal(h.fetchCallsFor('checkin').length, 1);
+}
+
+async function testSavedAfterAllIsClearedSilently_() {
+  var h = await relaunch_('done');
+  assert.equal(h.fetchCallsFor('checkin').length, 0);
+  assert.equal(h.el('resendNotice').textContent, '');
+  assert.deepEqual(h.loadPendingCheckins_(), {});
+}
+
+async function testNewerChangeElsewhereIsNotOverwritten_() {
+  var h = await relaunch_('missed');
+  assert.equal(h.fetchCallsFor('checkin').length, 0);
+  assert.match(h.el('resendNotice').textContent, /changed since/);
+  assert.deepEqual(h.calls.paints, [['2026-09-14', 'missed']]);
+  assert.deepEqual(h.loadPendingCheckins_(), {});
+}
+
+async function testAnotherPaxNeverReplaysIt_() {
+  var h = await relaunch_('pending', { f3Name: 'Robin Hood' });
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(Object.keys(h.loadPendingCheckins_()).length, 1);
+}
+
+async function testTooOldIsDroppedAndAnnounced_() {
+  var h = await relaunch_('pending', { ageMs: 73 * 3600000 });
+  assert.equal(h.fetchCallsFor('checkin').length, 0);
+  assert.match(h.el('resendNotice').textContent, /too old to resend/);
+  assert.deepEqual(h.loadPendingCheckins_(), {});
+}
+
 function testSuccessfulWriteIsUnchanged_() {
   var h = makeHarness_({ fetchImpl: function() { return json_({ ok: true }); } });
   var s = submit_(h, '2026-09-14', 0);
   return flush_().then(flush_).then(function() {
-    assert.deepEqual(s.landed, ['missed']);
+    assert.deepEqual(s.painted(), ['missed']);
     assert.equal(h.fetchCallsFor('checkin').length, 1); // the 2hr6 intent piggybacks; an ack-less stub adds a telemetry upload
     assert.equal(h.el('apiErrorBanner').hidden, true);
     assert.equal(h.errorRecords().length, 0);
@@ -602,6 +709,10 @@ async function testBonusRejectedPaxNameShowsWhichRuleFailed_() {
     testBonusPredicateRejectsSameDaySameTypeDifferentMessage_, testBonusSupersededDoesNotCloseNewerForm_,
     testBonusButtonStaysLoadingUntilConfirmed_, testBonusServerAnsweredErrorStaysInlineAndNeverConfirms_,
     testBonusRejectedPaxNameShowsWhichRuleFailed_,
+    testReplyForASupersededTapRepaintsNothing_, testTwoDaysAreStoredBeforeEitherIsSent_,
+    testMissingCheckinIsResentByDateAndAnnounced_, testNightlyFailedMarkOnABlankIsStillResent_,
+    testSavedAfterAllIsClearedSilently_, testNewerChangeElsewhereIsNotOverwritten_,
+    testAnotherPaxNeverReplaysIt_, testTooOldIsDroppedAndAnnounced_,
   ];
   for (var i = 0; i < tests.length; i++) {
     try { await tests[i](); } catch (e) { console.error('FAIL ' + tests[i].name); throw e; }

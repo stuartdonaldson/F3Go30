@@ -1,8 +1,9 @@
 /**
  * Check-in celebrations (F3Go30-koqf.2; docs/celebrations.md, ADR-025). Two parts:
  *   1. Pure rules: what a write earns, from day values the phone already holds. Node-testable.
- *   2. The button-level animations, and the before()/after() pair index.html calls around a
- *      check-in write. Nothing here is stored; a failure here must never touch the write.
+ *   2. The button-level animations, and the before()/tap()/after()/failed() calls index.html makes
+ *      around a check-in write: the daily animation at the tap, milestones once the server has
+ *      confirmed (F3Go30-4zjj). Nothing here is stored; a failure here must never touch the write.
  * The higher levels (slide-up, pop-up, full screen) plug in through setMilestoneRenderer.
  */
 (function () {
@@ -277,18 +278,22 @@
       ['.f1', '.f2'].forEach(function (c) { var p = f.querySelector(c); p.style.transformOrigin = '27px 48px'; p.style.transform = 'scale(0)'; minor.anim(p, [{ transform: 'none' }, { transform: 'scale(1.04,.96) skewX(-5deg)', offset: .3 }, { transform: 'scale(.7,.55) skewX(4deg)', offset: .65 }, { transform: 'scale(0)' }], 650, { delay: 330, ease: 'ease-in' }); });
     }
 
-    // ---- the two calls index.html makes around a check-in write ----
+    // ---- the calls index.html makes around a check-in write ----
     // index.html's own globals (state, $, loadDashboard_, ...) are read here and never written.
     var pending = {}, shown = {}, renderer = null, HISTORY_WAIT_MS = 4000;
+    var lastPlayed = Promise.resolve(); // settles when the latest daily animation is over
 
     function records(dateIso) {
       var keys = [addDays(dateIso.slice(0, 7) + '-01', -1).slice(0, 7), dateIso.slice(0, 7), state.todayIso.slice(0, 7)];
       return keys.filter(function (k, i) { return keys.indexOf(k) === i && state.board[k]; })
         .map(function (k) { return state.board[k]; });
     }
-    function dayMap(dateIso) {
+    /** confirmed = true: a day still waiting for the server counts as what it last confirmed. */
+    function dayMap(dateIso, confirmed) {
       var writes = {};
       Object.keys(state.locallyWrittenIso).forEach(function (d) { writes[d] = statusToValue_(state.locallyWrittenIso[d]); });
+      var unsaved = (confirmed && state.unsavedByIso_) || {};
+      Object.keys(unsaved).forEach(function (d) { writes[d] = statusToValue_(unsaved[d].confirmed); });
       return buildDayMap(records(dateIso), writes, state.todayIso);
     }
     function on() { return !!state.celebrationsOn; }
@@ -315,19 +320,12 @@
       return id && $(id);
     }
 
-    /** Plays what the write earned. Returns how long it runs (ms), or the renderer's own result. */
-    function play(dateIso, p) {
+    /** The daily animation, from what the phone holds at the tap. Returns how long it runs (ms). */
+    function playAtTap(dateIso, p) {
       if (!on()) return 0;
-      // The board, not the write overlay: a dashboard load drops the overlay once it holds the write.
       var values = dayMap(dateIso);
       if (values[dateIso] !== p.value) return 0;
       var result = judge({ dateIso: dateIso, todayIso: state.todayIso, value: p.value, prevValue: p.prev, values: values });
-      var fresh = result.milestones.filter(function (m) { return !shown[m.id]; });
-      if (renderer && fresh.length) {
-        fresh.forEach(function (m) { shown[m.id] = true; });
-        var took = renderer({ daily: result.daily, milestones: fresh }, { dateIso: dateIso });
-        if (took) return took;
-      }
       var statusEl = result.daily && target(dateIso, p.btn);
       if (!statusEl) return 0;
       var ms;
@@ -338,43 +336,58 @@
       return reduced() ? 0 : ms;
     }
 
-    /** A miss near a month start, and any milestone, needs the month before. That arrives with the
-     * dashboard payload, so wait for it (briefly) when the phone does not have it yet. */
-    function history(dateIso, value) {
+    /** Hands newly earned milestones to the renderer. Only called once the server has confirmed. */
+    function celebrateMilestones(dateIso, p) {
+      if (!on() || pending[dateIso]) return undefined; // a newer tap on this day answers for it
+      var values = dayMap(dateIso, true);
+      if (values[dateIso] !== p.value) return undefined;
+      var result = judge({ dateIso: dateIso, todayIso: state.todayIso, value: p.value, prevValue: p.prev, values: values });
+      var fresh = result.milestones.filter(function (m) { return !shown[m.id]; });
+      if (!fresh.length) return undefined;
+      fresh.forEach(function (m) { shown[m.id] = true; });
+      return renderer({ daily: result.daily, milestones: fresh }, { dateIso: dateIso });
+    }
+
+    /** A milestone needs the month before. That arrives with the dashboard payload, so wait for it
+     * (briefly) when the phone does not have it yet. */
+    function history(dateIso) {
       function loaded() { var r = state.board[dateIso.slice(0, 7)]; return !!r && Array.isArray(r.priorMonthDayValues); }
-      if (loaded() || (value !== 0 && !renderer)) return Promise.resolve();
+      if (loaded()) return Promise.resolve();
       var fetch = Promise.resolve(state.dashboardPrefetchPromise).then(function () {
         return loaded() ? null : loadDashboard_(dateIso, { silent: true });
       }).catch(function () { /* judged with what the phone has */ });
       return Promise.race([fetch, new Promise(function (done) { setTimeout(done, HISTORY_WAIT_MS); })]);
     }
 
-    /** Returns a promise that resolves when the celebration is over (at once when there is none),
-     * so the page can hold its own pop-ups. When a newer tap takes over it never settles: the
-     * newer call, or the page's own time limit, answers instead. */
-    function after(dateIso, status) {
+    /** At the tap, after the board shows the new value. */
+    function tap(dateIso, status) {
       var p = pending[dateIso];
-      if (!p) return Promise.resolve();
-      if (statusToValue_(status) !== p.value) return new Promise(function () {}); // superseded
+      if (!p || statusToValue_(status) !== p.value) return;
+      var ms = 0;
+      try { ms = playAtTap(dateIso, p); } catch (e) { console.warn('celebrations', e); }
+      lastPlayed = new Promise(function (done) { setTimeout(done, ms); });
+    }
+
+    /** Once the write is confirmed. Returns a promise that resolves when the celebration is over
+     * (at once when there is none), so the page can hold its own pop-ups. */
+    function after(dateIso, status) {
+      var p = pending[dateIso], played = lastPlayed;
+      if (!p || statusToValue_(status) !== p.value) return played;
       delete pending[dateIso];
-      var generation = minor; // another tap while waiting replaces it, and this moment is dropped
-      return history(dateIso, p.value).then(function () {
-        return new Promise(function (done, fail) {
-          // setTimeout: the button gets its own label back first.
-          setTimeout(function () {
-            if (generation !== minor) return;
-            try {
-              var played = play(dateIso, p);
-              if (typeof played !== 'number') done(played);
-              else setTimeout(function () { if (generation === minor) done(); }, played);
-            } catch (e) { fail(e); }
-          }, 0);
-        });
-      }).catch(function (e) { console.warn('celebrations', e); });
+      if (!renderer) return played;
+      return played.then(function () { return history(dateIso); })
+        .then(function () { return celebrateMilestones(dateIso, p); })
+        .catch(function (e) { console.warn('celebrations', e); });
+    }
+
+    /** The write did not save: end the animation and forget the tap. */
+    function failed(dateIso) {
+      delete pending[dateIso];
+      minor.end(); minor = scope();
     }
 
     window.Celebrations = {
-      before: before, after: after, rules: rules,
+      before: before, tap: tap, after: after, failed: failed, rules: rules,
       setMilestoneRenderer: function (fn) { renderer = fn; },
     };
   }

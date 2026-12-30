@@ -164,6 +164,7 @@ async function page(state, extra) {
   const save = async (value, status) => {
     window.Celebrations.before('2026-09-15', value, { offsetParent: {} });
     state.locallyWrittenIso['2026-09-15'] = status;
+    window.Celebrations.tap('2026-09-15', status);
     await window.Celebrations.after('2026-09-15', status);
   };
   return { api: window.Celebrations, save, $ };
@@ -194,7 +195,7 @@ test('a day changed in the calendar during the save gets no line', async () => {
   assert.equal(p.$('checkinStatusNote').innerHTML, '');
 });
 
-test('a milestone reaches the renderer once per session, and replaces the daily animation', async () => {
+test('a milestone reaches the renderer once per session, after the daily animation', async () => {
   const dayDates = [10, 11, 12, 13, 14, 15].map((d) => '2026-09-' + d);
   const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates, dayValues: ['', 1, 1, 1, 1, ''] } };
   const state = stateFor({ board });
@@ -203,24 +204,39 @@ test('a milestone reaches the renderer once per session, and replaces the daily 
   p.api.setMilestoneRenderer((result) => { seen.push(result.milestones.map((m) => m.id).join()); return true; });
   await p.save(1, 'done');
   assert.deepEqual(seen, ['streak:5:2026-09-11']);
-  assert.equal(p.$('todayStatusNote').innerHTML, '');
+  assert.match(p.$('todayStatusNote').innerHTML, /cel-still/, 'the daily moment already played at the tap');
   state.todayStatus = 'pending';
   state.locallyWrittenIso = {};
   await p.save(1, 'done');
   assert.equal(seen.length, 1);
 });
 
-test('a saved miss still plays when its dashboard load drops the write overlay', async () => {
-  const state = stateFor();
-  const p = await page(state, {
-    loadDashboard_: () => {
-      state.board['2026-09'] = { monthKey: '2026-09', priorMonthDayValues: [1], dayDates: ['2026-09-15'], dayValues: [0] };
-      delete state.locallyWrittenIso['2026-09-15'];
-      return Promise.resolve();
-    },
-  });
-  await p.save(0, 'missed');
+test('the daily animation plays at the tap; the milestone waits for the server', async () => {
+  const dayDates = [10, 11, 12, 13, 14, 15].map((d) => '2026-09-' + d);
+  const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates, dayValues: ['', 1, 1, 1, 1, 1] } };
+  const state = stateFor({ board });
+  const p = await page(state);
+  const seen = [];
+  p.api.setMilestoneRenderer(() => { seen.push(1); return true; });
+  board['2026-09'].dayValues[5] = '';
+  p.api.before('2026-09-15', 1, { offsetParent: {} });
+  board['2026-09'].dayValues[5] = 1;
+  state.locallyWrittenIso['2026-09-15'] = 'done';
+  p.api.tap('2026-09-15', 'done');
   assert.match(p.$('todayStatusNote').innerHTML, /cel-still/);
+  assert.equal(seen.length, 0, 'nothing confirmed yet');
+  await p.api.after('2026-09-15', 'done');
+  assert.equal(seen.length, 1);
+});
+
+test('a failed save earns no milestone', async () => {
+  const p = await page(stateFor());
+  let called = 0;
+  p.api.setMilestoneRenderer(() => { called++; });
+  p.api.before('2026-09-15', 1, { offsetParent: {} });
+  p.api.failed('2026-09-15');
+  await p.api.after('2026-09-15', 'done');
+  assert.equal(called, 0);
 });
 
 // ── what index.html does with after(): the sign-up reminder waits, but is never lost ──
@@ -267,6 +283,7 @@ test('after() resolves only once the animation has run', async () => {
   p.api.before('2026-09-15', 0, { offsetParent: {}, animate: anim }); // second miss: the calm line, 500 ms
   state.locallyWrittenIso['2026-09-15'] = 'missed';
   let over = false;
+  p.api.tap('2026-09-15', 'missed');
   const done = p.api.after('2026-09-15', 'missed').then(() => { over = true; });
   await tick(100);
   assert.equal(statusEl.textContent.length > 0, true, 'the line is up');
