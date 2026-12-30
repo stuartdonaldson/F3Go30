@@ -9,7 +9,7 @@ Mock-up: `static-pages/src/inspire/checkin-celebrations.html` (delete once the f
 | Moment | Rule | Level |
 |---|---|---|
 | Daily hit, daily miss | a check-in for today or yesterday; older days get a plain checkmark | button |
-| Second miss in a row | calm line, no joke | button |
+| Second miss in a row | calm line and a plain checkmark, no joke | button |
 | Streak broke | a miss ending a run of 5 or more | button |
 | Streak | 5, 10, 20 or 30 hits in a row; can repeat in a month after a broken run | 5, 10: slide-up; 20, 30: pop-up |
 | Complete week | all seven days Sunday–Saturday are hits, counted across a month end; late entries count | slide-up |

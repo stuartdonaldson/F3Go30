@@ -263,11 +263,13 @@
       else { line(statusEl, v.line); v.play(yard(btn)); }
       return v.ms;
     }
+    // The small checkmark pop at the button's corner, shared by plain and calm.
+    function check(btn) { if (!reduced()) mv(yard(btn).put('<b class="cel-check">&#10003;</b>', btn.offsetLeft + btn.offsetWidth - 6, 74, 17, true), [[0, 'scale(.2)', 0, 'ease-out'], [180, 'scale(1.15)'], [260, 'none'], [900, 'none'], [1100, 'none', 0]]); }
     // Days older than yesterday: a plain checkmark, no joke.
-    function plain(btn, statusEl) { line(statusEl, 'Logged.'); if (!reduced()) mv(yard(btn).put('<b class="cel-check">&#10003;</b>', btn.offsetLeft + btn.offsetWidth - 6, 74, 17, true), [[0, 'scale(.2)', 0, 'ease-out'], [180, 'scale(1.15)'], [260, 'none'], [900, 'none'], [1100, 'none', 0]]); }
+    function plain(btn, statusEl) { line(statusEl, 'Logged.'); check(btn); }
     // Second miss in a row or later: no joke, no figure.
     var CALM = ['Logged. Tomorrow is open.', 'Thanks for logging it. Tomorrow is open.'];
-    function calm(btn, statusEl, dateIso) { press(btn, true); line(statusEl, CALM[hash(dateIso) % CALM.length]); }
+    function calm(btn, statusEl, dateIso) { press(btn, true); line(statusEl, CALM[hash(dateIso) % CALM.length]); check(btn); }
     // A run of 5 or more ends: the flame burns down to an ember. It does not go out.
     // run is null when the phone does not know where the run began, so no number is claimed.
     function ember(btn, statusEl, run) {
@@ -330,7 +332,7 @@
       if (!statusEl) return 0;
       var ms;
       if (result.daily === 'plain') { plain(p.btn, statusEl); ms = 1100; }
-      else if (result.daily === 'calm') { calm(p.btn, statusEl, dateIso); ms = 500; }
+      else if (result.daily === 'calm') { calm(p.btn, statusEl, dateIso); ms = 1100; }
       else if (result.daily === 'ember') { ember(p.btn, statusEl, result.runOpen ? null : result.run); ms = 1500; }
       else ms = playDaily(dateIso, state.f3Name, result.daily, p.btn, statusEl);
       return reduced() ? 0 : ms;

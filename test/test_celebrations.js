@@ -274,20 +274,39 @@ test('the sign-up reminder waits for the celebration, and arms when it fails or 
   assert.equal(hung.armed, 1);
 });
 
-test('after() resolves only once the animation has run', async () => {
-  const anim = () => ({ cancel() {} });
-  const statusEl = { classList: { remove() {} }, animate: anim };
-  const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates: ['2026-09-14'], dayValues: [0] } };
+// ── with motion on: just enough DOM for the button-level pieces ──
+const anim = () => ({ cancel() {} });
+async function motionPage(state) {
+  const marks = []; // one entry per checkmark put on the screen
+  const node = () => ({
+    style: {}, animate: anim, classList: { remove() {} }, firstChild: null,
+    set innerHTML(h) { this.html = h; this.firstChild = node(); this.firstChild.html = h; },
+    appendChild(c) { if (/cel-check/.test(c.html)) marks.push(c); }, setAttribute() {}, remove() {},
+  });
+  const statusEl = node();
+  const p = await page(state, {
+    $: () => statusEl, window: { matchMedia: () => ({ matches: false }) },
+    document: { querySelector: () => null, createElement: node },
+  });
+  const btn = { offsetParent: {}, offsetLeft: 0, offsetWidth: 100, offsetTop: 0, offsetHeight: 40, parentNode: node(), animate: anim };
+  return Object.assign(p, { statusEl, btn, marks });
+}
+
+test('after() resolves only once the animation has run; a second miss pops the checkmark on re-press too', async () => {
+  const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates: ['2026-09-14', '2026-09-15'], dayValues: [0, ''] } };
   const state = stateFor({ board });
-  const p = await page(state, { $: () => statusEl, window: { matchMedia: () => ({ matches: false }) } });
-  p.api.before('2026-09-15', 0, { offsetParent: {}, animate: anim }); // second miss: the calm line, 500 ms
-  state.locallyWrittenIso['2026-09-15'] = 'missed';
-  let over = false;
-  p.api.tap('2026-09-15', 'missed');
-  const done = p.api.after('2026-09-15', 'missed').then(() => { over = true; });
-  await tick(100);
-  assert.equal(statusEl.textContent.length > 0, true, 'the line is up');
-  assert.equal(over, false);
-  await done;
-  assert.equal(over, true);
+  const p = await motionPage(state);
+  for (const press of [1, 2]) {
+    p.api.before('2026-09-15', 0, p.btn);
+    board['2026-09'].dayValues[1] = 0;
+    state.locallyWrittenIso['2026-09-15'] = 'missed';
+    let over = false;
+    p.api.tap('2026-09-15', 'missed');
+    const done = p.api.after('2026-09-15', 'missed').then(() => { over = true; });
+    assert.equal(p.marks.length, press);
+    await tick(800);
+    assert.match(p.statusEl.textContent, /Tomorrow is open/);
+    assert.equal(over, false, 'callers wait for the checkmark, not only the soft press');
+    await done;
+  }
 });
