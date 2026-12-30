@@ -3240,7 +3240,7 @@
     // board — never a direct assignment from res.monthGrid, which is what made state.monthGrid a
     // mutable alias into a cache entry (the P1 bug this issue fixes).
     var identifyMonthGrid = res.monthGrid || [];
-    var todayD = new Date();
+    var todayD = contextToday_(); // F3Go30-4zjj: a tap sends this date, so it follows ?contextDate=
     var identifyMonthKey = (identifyMonthGrid[0] && identifyMonthGrid[0].dateIso.slice(0, 7)) || monthKeyOf_(todayD);
     patchBoardDayFacts_(identifyMonthKey, identifyMonthGrid);
     state.todayStatus = res.todayStatus;
@@ -3755,9 +3755,10 @@
    * stored check-in. Optimistic (F3Go30-4zjj): the new status is painted and the daily animation
    * played at the tap; confirmation only clears the pending mark, failure restores the last
    * confirmed value. A reply for a superseded tap paints nothing.
-   * opts = { btn, dayArg, dateIso, value, replay, onSaved, onFailed }. dayArg is the payload's `day` field
-   * ('today' / 'yesterday' for the buttons, else the ISO date); dateIso is the resolved date used
-   * for every local-state key. replay = { id, confirmed } marks a resend: the stored entry and
+   * opts = { btn, dateIso, value, replay, onSaved, onFailed }. dateIso is the day the screen showed
+   * at the tap: it keys all local state AND is the payload's `day` field. Never send 'today' /
+   * 'yesterday' — the server resolves those when the request arrives, which after a wait in the
+   * queue can be past midnight. replay = { id, confirmed } marks a resend: the stored entry and
    * its age are left as they are, and nothing is animated.
    */
   function submitCheckinWrite_(opts) {
@@ -3784,8 +3785,8 @@
     state.lastEditedDayIso = dateIso;
     paintCheckinDay_(dateIso, status);
     if (!replay) { try { window.Celebrations.tap(dateIso, status); } catch (e) {} }
-    captureClientTelemetry_('tap', 'checkinWrite', { clientRequestId: writeRequestId, day: opts.dayArg, value: value });
-    callApi('checkin', { f3Name: state.f3Name, email: state.email, day: opts.dayArg, value: value, resolvedContext: state.resolvedContext, clientRequestId: writeRequestId })
+    captureClientTelemetry_('tap', 'checkinWrite', { clientRequestId: writeRequestId, day: dateIso, value: value });
+    callApi('checkin', { f3Name: state.f3Name, email: state.email, day: dateIso, value: value, resolvedContext: state.resolvedContext, clientRequestId: writeRequestId })
       .then(function() {
         ackCheckinWrite_(tap);
       }, function(err) {
@@ -3938,7 +3939,7 @@
         : server === 'pending';
       if (!landed && untouched) {
         noteResend_(dateIso, day + ': your ' + mine + ' had not saved. Sending it again\u2026');
-        submitCheckinWrite_({ dayArg: dateIso, dateIso: dateIso, value: entry.value,
+        submitCheckinWrite_({ dateIso: dateIso, value: entry.value,
           replay: { id: entry.id, confirmed: server },
           onSaved: function() { noteResend_(dateIso, day + ': your ' + mine + ' had not saved. It is saved now.'); },
           onFailed: function() { noteResend_(dateIso, day + ': your ' + mine + ' still has not saved.'); } });
@@ -3963,7 +3964,7 @@
 
   function submitCheckin_(btn, day, value) {
     var dateIso = day === 'today' ? state.todayIso : state.yesterdayIso;
-    submitCheckinWrite_({ btn: btn, dayArg: day, dateIso: dateIso, value: value });
+    submitCheckinWrite_({ btn: btn, dateIso: dateIso, value: value });
   }
 
   $('todayYesBtn').addEventListener('click', function() { submitCheckin_(this, 'today', 1); });
@@ -4328,7 +4329,7 @@
 
   function submitSelectionCheckin_(btn, value) {
     var dateIso = state.selectedDateIso;
-    submitCheckinWrite_({ btn: btn, dayArg: dateIso, dateIso: dateIso, value: value });
+    submitCheckinWrite_({ btn: btn, dateIso: dateIso, value: value });
   }
 
   $('selYesBtn').addEventListener('click', function() { submitSelectionCheckin_(this, 1); });

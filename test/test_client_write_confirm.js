@@ -20,7 +20,7 @@ var CHECKIN_FUNCTIONS_ = [
   // F3Go30-4zjj: the stored-check-in and resend functions
   'readLocal_', 'writeLocal_', 'statusToValue_', 'formatNavDate_', 'pendingStoreKey_', 'pendingOwner_', 'pendingKeyFor_',
   'loadPendingCheckins_', 'savePendingCheckins_', 'rememberPendingCheckin_', 'forgetPendingCheckin_', 'unsavedDays_',
-  'isLatestTap_', 'failCheckinWrite_', 'noteResend_', 'resendPendingCheckins_', 'resendOne_',
+  'isLatestTap_', 'submitCheckin_', 'failCheckinWrite_', 'noteResend_', 'resendPendingCheckins_', 'resendOne_',
 ];
 
 function makeHarness_(opts) {
@@ -64,7 +64,7 @@ function makeHarness_(opts) {
     'invalidateMonthCacheFor_', 'closeBonusForm_', 'reportBonusSaveOutcome_',
     'paintCheckinDay_', 'paintPendingMarks_', 'shownStatusFor_',
     body +
-    '\nreturn { confirmWrite_: confirmWrite_, submitCheckinWrite_: submitCheckinWrite_, checkinProbe_: checkinProbe_,' +
+    '\nreturn { confirmWrite_: confirmWrite_, submitCheckinWrite_: submitCheckinWrite_, submitCheckin_: submitCheckin_, checkinProbe_: checkinProbe_,' +
     '\n  hideApiError_: hideApiError_, setWriteConfirmNotice_: setWriteConfirmNotice_, bonusProbe_: bonusProbe_,' +
     '\n  resendPendingCheckins_: resendPendingCheckins_, loadPendingCheckins_: loadPendingCheckins_,' +
     '\n  submitBonusSave_: submitBonusSave_, bumpBonusFormGen_: function() { bonusFormGen_++; } };'
@@ -249,9 +249,9 @@ function makeBtn_() {
   return { dataset: {}, textContent: 'Yes', disabled: false };
 }
 
-function submit_(h, dateIso, value, dayArg) {
+function submit_(h, dateIso, value) {
   var btn = makeBtn_();
-  h.submitCheckinWrite_({ btn: btn, dayArg: dayArg || 'today', dateIso: dateIso, value: value });
+  h.submitCheckinWrite_({ btn: btn, dateIso: dateIso, value: value });
   return { btn: btn, painted: function() {
     return h.calls.paints.filter(function(p) { return p[0] === dateIso; }).map(function(p) { return p[1]; });
   } };
@@ -431,9 +431,41 @@ async function testTwoDaysAreStoredBeforeEitherIsSent_() {
   var storage = makeFakeLocalStorage_();
   var h = makeHarness_({ localStorage: storage, fetchImpl: function() { stored.push(Object.keys(h.loadPendingCheckins_()).length); return new Promise(function() {}); } });
   submit_(h, '2026-09-14', 1);
-  submit_(h, '2026-09-13', 0, 'yesterday');
+  submit_(h, '2026-09-13', 0);
   assert.equal(h.fetchCallsFor('checkin').length, 1, 'one write in flight at a time');
   assert.equal(Object.keys(h.loadPendingCheckins_()).length, 2, 'both already stored');
+}
+
+// F3Go30-4zjj AC9: a send that waits behind an earlier one and leaves after midnight must still
+// address the day the PAX tapped. The fake server resolves 'today'/'yesterday' against ITS date at
+// receipt, as handleCheckinSubmit_ does.
+async function testQueuedSendAcrossMidnightKeepsTheTappedDate_() {
+  var serverToday = '2026-09-14';
+  var written = [], release = [];
+  function resolveOnServer(day) {
+    var back = { today: 0, yesterday: 1 }[day];
+    if (back === undefined) return day;
+    var d = new Date(serverToday + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() - back);
+    return d.toISOString().slice(0, 10);
+  }
+  var h = makeHarness_({ fetchImpl: function(call) {
+    if (call.body.action !== 'checkin') return json_({ ok: true });
+    written.push([resolveOnServer(call.body.day), call.body.value]);
+    return new Promise(function(r) { release.push(function() { r(json_({ ok: true })); }); });
+  } });
+  h.state.todayIso = '2026-09-14';
+  h.state.yesterdayIso = '2026-09-13';
+  h.submitCheckin_(makeBtn_(), 'yesterday', 0); // in flight
+  h.submitCheckin_(makeBtn_(), 'today', 1);     // queued behind it
+
+  serverToday = '2026-09-15';                   // midnight passes; the screen then re-renders
+  h.state.todayIso = '2026-09-15';
+  h.state.yesterdayIso = '2026-09-14';
+  h.submitCheckin_(makeBtn_(), 'today', 0);     // a tap on the NEW day must not replace the queued one
+
+  for (var i = 0; i < 6; i++) { if (release.length) release.shift()(); await flush_(); await flush_(); }
+  assert.deepEqual(written, [['2026-09-13', 0], ['2026-09-14', 1], ['2026-09-15', 0]]);
 }
 
 /** A page relaunched with one stored Hit for 2026-09-14 (screen then showed blank). */
@@ -520,7 +552,7 @@ function testCheckinWriteIntentIsRecordedBeforeSendAndJoinsTheRequest_() {
     assert.ok(tapsAtFetch && tapsAtFetch.length === 1, 'the intent must already be queued when the request goes out');
     var tap = tapsAtFetch[0];
     assert.equal(tap.action, 'checkinWrite');
-    assert.equal(tap.day, 'today');
+    assert.equal(tap.day, '2026-09-14');
     assert.equal(tap.value, 1);
     assert.ok(tap.clientRequestId, 'intent carries a clientRequestId');
     assert.equal(h.fetchCallsFor('checkin')[0].body.clientRequestId, tap.clientRequestId, 'same id on the wire as on the intent');
@@ -710,6 +742,7 @@ async function testBonusRejectedPaxNameShowsWhichRuleFailed_() {
     testBonusButtonStaysLoadingUntilConfirmed_, testBonusServerAnsweredErrorStaysInlineAndNeverConfirms_,
     testBonusRejectedPaxNameShowsWhichRuleFailed_,
     testReplyForASupersededTapRepaintsNothing_, testTwoDaysAreStoredBeforeEitherIsSent_,
+    testQueuedSendAcrossMidnightKeepsTheTappedDate_,
     testMissingCheckinIsResentByDateAndAnnounced_, testNightlyFailedMarkOnABlankIsStillResent_,
     testSavedAfterAllIsClearedSilently_, testNewerChangeElsewhereIsNotOverwritten_,
     testAnotherPaxNeverReplaysIt_, testTooOldIsDroppedAndAnnounced_,

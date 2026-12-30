@@ -110,7 +110,7 @@ test.describe('Optimistic check-in (F3Go30-4zjj)', () => {
 
     await expect(page.locator('#resendNotice')).toContainText('It is saved now.');
     expect(api.sent).toHaveLength(2);
-    expect(api.sent[1].day).toBe(api.today);
+    expect(api.sent.map((b) => b.day)).toEqual([api.today, api.today]);
     await expect(page.locator('#todayYesBtn')).toHaveClass(/current/);
     await expect(page.locator('#todayStatusNote')).not.toHaveClass(/save-pending/);
     expect(await stored(page)).toHaveLength(0);
