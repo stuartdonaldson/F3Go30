@@ -26,6 +26,8 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
+- **Check-ins respond at the tap** — your choice and its animation show immediately, with a small "not saved yet" mark until the server confirms; if the save fails the previous status comes back with the usual error (F3Go30-4zjj).
+- **A check-in that didn't save is resent** — the phone keeps it and sends it again the next time you open or return to the app, and tells you. It is dropped instead if that day was changed elsewhere or it is more than 3 days old (F3Go30-4zjj).
 - **Fixed: sign-up could pre-fill an older month's goals and team** — it now uses your latest month, whatever order the history sheet is in (F3Go30-yvjz).
 - **Fixed: unused check-in links are cleared nightly again** — links never reopened expire after 14 days and others after 60 days without use (F3Go30-30gp).
 - **Fixed: tracker creation could fail with "too many triggers"** — leftover triggers are now cleared automatically, and test environments no longer add any (F3Go30-n2yi).

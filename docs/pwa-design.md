@@ -189,7 +189,7 @@ stateDiagram-v2
 
 Rules:
 
-- The optimistic UI paints the tap immediately and marks it pending until acknowledged.
+- The optimistic UI paints the tap immediately and marks it pending until acknowledged. (Built without the service worker by F3Go30-4zjj: stored unsent check-ins are resent on launch, resume and reconnect.)
 - Flush on `online` and on launch. Background Sync is Chrome-only; skip it — it buys little for
   the ~95% case and adds a second code path.
 - Entries carry their target `dateIso`, so a queued check-in that flushes after midnight still
