@@ -90,7 +90,7 @@ function makeReconnectHarness_(opts) {
 
   // Stand-ins for the read-view loaders repaintCurrentView_ calls — these live outside the
   // transport block in the real file, so the harness supplies trackable stubs.
-  var loadCalls = { loadDashboard_: 0, loadCalMonth_: 0, loadBonusList_: 0, hideApiError_: 0 };
+  var loadCalls = { loadDashboard_: 0, loadCalMonth_: 0, loadBonusList_: 0, hideApiError_: 0, resendPendingCheckins_: 0 };
   var loadDashboard_ = function() { loadCalls.loadDashboard_++; };
   var loadCalMonth_ = function() { loadCalls.loadCalMonth_++; };
   var loadBonusList_ = function() { loadCalls.loadBonusList_++; };
@@ -104,6 +104,7 @@ function makeReconnectHarness_(opts) {
     'WEBAPP_URL', 'CMD_', 'NS_', 'CONTEXT_DATE_', 'STATIC_BUILD_VERSION_',
     'fetch', 'setTimeout', 'clearTimeout', 'AbortController', '$', 'window', 'document',
     'localStorage', 'navigator', 'state', 'loadDashboard_', 'loadCalMonth_', 'loadBonusList_', 'isoDate_', 'hideApiError_',
+    'resendPendingCheckins_',
     body +
     '\nreturn {' +
     '\n  callApi: callApi,' +
@@ -123,7 +124,8 @@ function makeReconnectHarness_(opts) {
     'https://example.test/exec', 'checkin', 'testns', '', '2.4.7.6',
     wrappedFetch, fakeSetTimeout, fakeClearTimeout, AbortController,
     el, fakeWindow, fakeDocument, fakeLocalStorage, fakeNavigator, fakeState,
-    loadDashboard_, loadCalMonth_, loadBonusList_, isoDate_, hideApiError_
+    loadDashboard_, loadCalMonth_, loadBonusList_, isoDate_, hideApiError_,
+    function() { loadCalls.resendPendingCheckins_++; } // F3Go30-4zjj: lives outside the transport block
   );
 
   return Object.assign(fns, {
@@ -813,6 +815,7 @@ function testSuccessfulPollStopsPolling() {
   h.fireTimers();
   return new Promise(function(resolve) { setImmediate(resolve); }).then(function() {
     assert.equal(h.isPolling_(), false, 'polling must stop once a poll attempt succeeds');
+    assert.equal(h.loadCalls.resendPendingCheckins_, 1, 'recovery resends the stored check-ins');
   });
 }
 

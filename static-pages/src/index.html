@@ -2376,6 +2376,7 @@
       stopReconnectPoll_();
       hideApiError_();
       repaintCurrentView_();
+      resendPendingCheckins_(); // F3Go30-4zjj
     }, function() {
       captureClientTelemetry_('reconnectPoll', 'identify', { attempt: pollState.attempts, elapsedMs: elapsedMs, outcome: 'failed' });
       if (reconnectPollState_ !== pollState) return; // stopped meanwhile (banner cleared another way)
@@ -3229,9 +3230,6 @@
     $('checkinHeading').textContent = (res.firstUse ? 'Welcome, ' : 'Welcome back, ') + res.f3Name + '!';
     $('checkinSub').textContent = res.monthLabel + ' — How did you do on your commitment for today?';
     renderGoalsReminder_(res.goals);
-    renderCheckinStatus_('today', res.todayStatus);
-    $('yesterdayBlock').classList.toggle('hidden', !res.yesterdayAvailable);
-    if (res.yesterdayAvailable) renderCheckinStatus_('yesterday', res.yesterdayStatus);
 
     // F3Go30-os03 D1/D3: identify's own monthGrid is this PAX's day facts for ITS OWN month —
     // always merge them into that month's board slot (never gated on preserveView: this is fresh
@@ -3248,6 +3246,7 @@
     state.yesterdayAvailable = !!res.yesterdayAvailable;
     state.todayIso = isoDate_(todayD);
     state.yesterdayIso = isoDate_(dayBefore_(todayD));
+    rollCheckinDays_(true); // status from the grid: the server's day may not be this phone's
     // Month-to-month navigation (F3Go30-k5fn.2): always take the freshest available/registered
     // lists from the server, but only reset which month the calendar is parked on on a genuine
     // fresh identify — not on a preserveView reconciliation, which must not yank a PAX back to
@@ -3722,12 +3721,43 @@
     var u = unsavedDays_()[tap.dateIso]; return !!u && u.id === tap.id;
   }
 
+  function monthDataStatus_(dateIso) {
+    var entry = boardMonthGrid_(monthKeyOf_(parseIsoDate_(dateIso))).filter(function(e) { return e.dateIso === dateIso; })[0];
+    return entry ? entry.status : undefined;
+  }
+
+  /** Puts Today/Yesterday on this phone's current day and paints them: a page left open past
+   * midnight, or a phone in another zone from the server, otherwise holds the server's day. Each
+   * status is this page's own tap, else the loaded month's, else what was held for that date,
+   * else blank. Without `repaint` nothing happens unless something changed. */
+  function rollCheckinDays_(repaint) {
+    if (!state.todayIso) return;
+    var todayD = contextToday_();
+    var todayIso = isoDate_(todayD), yesterdayIso = isoDate_(dayBefore_(todayD));
+    var held = {};
+    held[state.yesterdayIso] = state.yesterdayStatus;
+    held[state.todayIso] = state.todayStatus;
+    function statusFor(iso) { return (state.locallyWrittenIso || {})[iso] || monthDataStatus_(iso) || held[iso]; }
+    var rolled = todayIso !== state.todayIso;
+    var today = statusFor(todayIso) || 'pending', yesterday = statusFor(yesterdayIso);
+    if (rolled && yesterday) state.yesterdayAvailable = true;
+    yesterday = yesterday || 'pending';
+    if (!repaint && !rolled && today === state.todayStatus && yesterday === state.yesterdayStatus) return;
+    state.todayIso = todayIso;
+    state.yesterdayIso = yesterdayIso;
+    state.todayStatus = today;
+    state.yesterdayStatus = yesterday;
+    renderCheckinStatus_('today', today);
+    $('yesterdayBlock').classList.toggle('hidden', !state.yesterdayAvailable);
+    if (state.yesterdayAvailable) renderCheckinStatus_('yesterday', yesterday);
+    paintPendingMarks_();
+  }
+
   /** The status the screen held for this day before the tap being made. */
   function shownStatusFor_(dateIso) {
     if (dateIso === state.todayIso) return state.todayStatus;
     if (dateIso === state.yesterdayIso) return state.yesterdayStatus;
-    var entry = boardMonthGrid_(monthKeyOf_(parseIsoDate_(dateIso))).filter(function(e) { return e.dateIso === dateIso; })[0];
-    return entry ? entry.status : undefined;
+    return monthDataStatus_(dateIso);
   }
 
   function paintPendingMarks_() {
@@ -3867,9 +3897,10 @@
 
   /** A write the server rejected, or that could not be confirmed. Puts back the server's answer
    * from the read-back, else the last confirmed value. A rejection is final; after a transport
-   * failure the stored entry stays, to be checked and resent later (F3Go30-4zjj). */
+   * failure or a server_error (the server's catch-all, so it may pass) the stored entry stays, to
+   * be checked and resent later (F3Go30-4zjj). */
   function failCheckinWrite_(tap, err, extra, serverStatus) {
-    if (!(err && err.isTransport)) forgetPendingCheckin_(tap.key, tap.id);
+    if (!(err && (err.isTransport || err.message === 'server_error'))) forgetPendingCheckin_(tap.key, tap.id);
     if (!isLatestTap_(tap)) { captureClientError_('checkin', err, extra); return; }
     var dateIso = tap.dateIso, back = serverStatus || unsavedDays_()[dateIso].confirmed;
     delete unsavedDays_()[dateIso];
@@ -3932,6 +3963,7 @@
       var now = loadPendingCheckins_()[key];
       if (!now || now.id !== entry.id || unsavedDays_()[dateIso] || key !== pendingKeyFor_(dateIso)) return;
       var landed = check.landed(res), server = check.seen;
+      if (server === undefined) return; // it could not say: keep the entry, the age limit ends it
       // Ours to write only if the server still holds something this phone knew of. A blank may
       // since have been marked Failed by the nightly job; that is not another device.
       var untouched = entry.known.length
@@ -3946,10 +3978,6 @@
         return;
       }
       forgetPendingCheckin_(key, entry.id);
-      if (server === undefined) {
-        noteResend_(dateIso, day + ': your ' + mine + ' had not saved and could not be resent. Please check that day.');
-        return;
-      }
       // Saved after all, or changed elsewhere: show what the server holds.
       applyOwnDayWrite_(dateIso, statusToValue_(server));
       delete state.pendingSelfWrites[dateIso];
@@ -3963,6 +3991,7 @@
   window.addEventListener('online', function() { resendPendingCheckins_(); });
 
   function submitCheckin_(btn, day, value) {
+    rollCheckinDays_(); // the page may have been open since yesterday
     var dateIso = day === 'today' ? state.todayIso : state.yesterdayIso;
     submitCheckinWrite_({ btn: btn, dateIso: dateIso, value: value });
   }
@@ -6766,7 +6795,7 @@
   }
 
   document.addEventListener('visibilitychange', function() {
-    if (document.visibilityState === 'visible') { silentResumeRefresh_(); resendPendingCheckins_(); }
+    if (document.visibilityState === 'visible') { rollCheckinDays_(); silentResumeRefresh_(); resendPendingCheckins_(); }
   });
 
   // F3Go30-5nfj.5: run last — see runIdentityBootstrap_'s own docstring for why this can't run

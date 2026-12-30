@@ -33,7 +33,9 @@ set rather than reacting to listed rows, so a skipped teardown or aborted copy h
 - Desired: previous, current and next month, not "(Expired)"/"(Smoke)", not trashed, from the bound
   `TrackerDB` then from non-`smoke` namespaces.
 - Limit: 12, bound trackers first, leaving room under Apps Script's 20-per-user-per-script cap for
-  the six fixed triggers. A tracker over the limit can show stale cached values for up to 6 hours.
+  the six fixed triggers. A tracker over the limit can show stale cached values: PaxCache rows do
+  not expire, so a value stays until that PAX's next check-in or the `invalidateAllCache` admin
+  action.
 - Runs on tracker creation, namespace copy and teardown, nightly, every deploy, and on demand
   (`syncTrackerTriggers`, always the bound spreadsheet).
 - An empty bound `TrackerDB` read changes no per-tracker trigger.

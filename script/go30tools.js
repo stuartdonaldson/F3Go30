@@ -604,6 +604,13 @@ function resolveTrackerForContextDate(contextDate, spreadsheet) {
 	return resolveTrackerDbRowForContextDate_(rows, contextDate || new Date());
 }
 
+/** A Date or date string/number as a Date; anything else is "now". Time-based triggers pass their
+ * TriggerEvent object as the first argument, which `new Date()` would turn into an Invalid Date. */
+function dateArgOrNow_(value) {
+	if (value instanceof Date) return value;
+	return new Date(typeof value === 'string' || typeof value === 'number' ? value : Date.now());
+}
+
 /**
  * Resolves "what day is it" for the signup/checkin webapp entry points (month-boundary /
  * date-navigation fallback), honoring an optional per-request contextDate override
@@ -1929,6 +1936,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		_readTrackerDbRowsBySheetId_: _readTrackerDbRowsBySheetId_,
 		resolveTemplateSpreadsheet_: resolveTemplateSpreadsheet_,
 		resolveContextDate_: resolveContextDate_,
+		dateArgOrNow_: dateArgOrNow_,
 		invalidateContextDateMemo_: invalidateContextDateMemo_,
 		_lookupNamespaceTemplateId_: _lookupNamespaceTemplateId_,
 		_lookupNamespaceRegistryRow_: _lookupNamespaceRegistryRow_,

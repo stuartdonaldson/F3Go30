@@ -810,12 +810,12 @@ function purgeStalePaxCache_(now, spreadsheet) {
 /**
  * GasLogger-wrapped entry point for the nightly trigger (see onOpen.js).
  * @param {Date|string=} now Injectable for on-demand verification (admin.runPaxCachePurge,
- *   F3Go30-y8j7.3); the real nightly trigger call in onOpen.js passes nothing, so this stays a
- *   real Date default for that path.
+ *   F3Go30-y8j7.3); the real nightly trigger passes its event object, which means "now".
  */
 function purgeStalePaxCache(now) {
   return GasLogger.run('purgeStalePaxCache', function() {
-    return purgeStalePaxCache_(now ? new Date(now) : undefined);
+    // Resolved at call time: go30tools.js may load after this file in Apps Script.
+    return purgeStalePaxCache_(gasRequire_('./go30tools.js', ['dateArgOrNow_']).dateArgOrNow_(now));
   });
 }
 

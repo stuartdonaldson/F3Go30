@@ -62,7 +62,7 @@ function makeHarness_(opts) {
     'state', 'SITE_Q_NAME', 'SITE_Q_EMAIL', 'applyOwnDayWrite_', 'revertOwnDayWrite_', 'boardMonthGrid_',
     'loadDashboard_', 'loadCalMonth_', 'loadBonusList_', 'isoDate_', 'patchCheckinSnapshot_', 'SAVED_IDENTITY_TOKEN', 'armSignupReminder_',
     'invalidateMonthCacheFor_', 'closeBonusForm_', 'reportBonusSaveOutcome_',
-    'paintCheckinDay_', 'paintPendingMarks_', 'shownStatusFor_',
+    'paintCheckinDay_', 'paintPendingMarks_', 'shownStatusFor_', 'rollCheckinDays_',
     body +
     '\nreturn { confirmWrite_: confirmWrite_, submitCheckinWrite_: submitCheckinWrite_, submitCheckin_: submitCheckin_, checkinProbe_: checkinProbe_,' +
     '\n  hideApiError_: hideApiError_, setWriteConfirmNotice_: setWriteConfirmNotice_, bonusProbe_: bonusProbe_,' +
@@ -90,7 +90,8 @@ function makeHarness_(opts) {
     function(rowIndex, whenIso) { calls.bonusReport.push([rowIndex, whenIso]); },
     function(dateIso, status) { calls.paints.push([dateIso, status]); },
     function() {},
-    function() { return 'pending'; } // the status on screen before the tap
+    function() { return 'pending'; }, // the status on screen before the tap
+    function() {} // the day roll: tests/playwright/optimistic-checkin.spec.js
   );
 
   return Object.assign(fns, {
@@ -475,7 +476,7 @@ async function relaunch_(serverStatus, opts) {
   var first = makeHarness_({ localStorage: storage, fetchImpl: function() { return new Promise(function() {}); } });
   submit_(first, '2026-09-14', 1);
   var h = makeHarness_({ localStorage: storage, fetchImpl: function(call) {
-    if (call.body.action === 'monthGrid') return json_(grid_('2026-09-14', serverStatus));
+    if (call.body.action === 'monthGrid') return json_(opts.monthGrid || grid_('2026-09-14', serverStatus));
     return json_({ ok: true });
   } });
   if (opts.f3Name) h.state.f3Name = opts.f3Name;
@@ -520,6 +521,30 @@ async function testAnotherPaxNeverReplaysIt_() {
   var h = await relaunch_('pending', { f3Name: 'Robin Hood' });
   assert.equal(h.fetchCalls.length, 0);
   assert.equal(Object.keys(h.loadPendingCheckins_()).length, 1);
+}
+
+// A probe that cannot say (not registered, or the day not in the reply) is no answer: the stored
+// check-in stays until a later probe answers or it ages out.
+async function testInconclusiveProbeKeepsTheEntry_() {
+  var replies = [{ ok: true, registered: false }, grid_('2026-09-13', 'pending')];
+  for (var i = 0; i < replies.length; i++) {
+    var h = await relaunch_(null, { monthGrid: replies[i] });
+    assert.equal(h.fetchCallsFor('checkin').length, 0);
+    assert.equal(Object.keys(h.loadPendingCheckins_()).length, 1, 'still stored');
+    assert.equal(h.el('resendNotice').textContent, '');
+  }
+}
+
+async function testServerErrorKeepsTheEntryAndARejectionDoesNot_() {
+  var cases = [['server_error', 1], ['day_column_not_found', 0]];
+  for (var i = 0; i < cases.length; i++) {
+    var h = makeHarness_({ fetchImpl: function() { return json_({ ok: false, error: cases[i][0] }); } });
+    var s = submit_(h, '2026-09-14', 1);
+    for (var t = 0; t < 8; t++) await flush_();
+    assert.deepEqual(s.painted(), ['done', 'pending'], cases[i][0] + ': the old value is put back');
+    assert.equal(h.el('apiErrorBanner').hidden, false, cases[i][0] + ': banner');
+    assert.equal(Object.keys(h.loadPendingCheckins_()).length, cases[i][1], cases[i][0]);
+  }
 }
 
 async function testTooOldIsDroppedAndAnnounced_() {
@@ -746,6 +771,7 @@ async function testBonusRejectedPaxNameShowsWhichRuleFailed_() {
     testMissingCheckinIsResentByDateAndAnnounced_, testNightlyFailedMarkOnABlankIsStillResent_,
     testSavedAfterAllIsClearedSilently_, testNewerChangeElsewhereIsNotOverwritten_,
     testAnotherPaxNeverReplaysIt_, testTooOldIsDroppedAndAnnounced_,
+    testInconclusiveProbeKeepsTheEntry_, testServerErrorKeepsTheEntryAndARejectionDoesNot_,
   ];
   for (var i = 0; i < tests.length; i++) {
     try { await tests[i](); } catch (e) { console.error('FAIL ' + tests[i].name); throw e; }

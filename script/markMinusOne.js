@@ -1,3 +1,7 @@
+var gasRequire_ = (typeof require === 'function') ? require('./GasRequire.js').gasRequire_ : globalThis.gasRequire_;
+// Resolved at call time: go30tools.js may load after this file in Apps Script.
+function dateArgOrNow_mm_(value) { return gasRequire_('./go30tools.js', ['dateArgOrNow_']).dateArgOrNow_(value); }
+
 function setupDailyMinusOneTrigger() {
   clearDailyMinusOne();
   
@@ -37,10 +41,7 @@ function markEmptyCellsAsMinusOne_(contextDate) {
   // Marking happens on (contextDate - 2 days), not today — must dispatch on that date, or a
   // run on the 1st/2nd of a month resolves to the brand-new (wrong) tracker instead of the
   // one that actually has that day's column (month-boundary dispatch bug).
-  // Guard against GAS trigger event objects: time-based triggers pass a TriggerEvent as the
-  // first arg (truthy non-Date), so `new Date(contextDate)` would produce an Invalid Date.
-  var today = contextDate instanceof Date ? contextDate
-    : new Date(typeof contextDate === 'string' || typeof contextDate === 'number' ? contextDate : Date.now());
+  var today = dateArgOrNow_mm_(contextDate);
   var thresholdDate = new Date(today);
   thresholdDate.setDate(thresholdDate.getDate() - 2);
 
@@ -168,8 +169,7 @@ function applyMinusOneToTrackerSheet_(spreadsheet, contextDate, historyScopeId) 
   var markedCount = 0;
 
   if (sheet) {
-    var currentDate = contextDate instanceof Date ? contextDate
-      : new Date(typeof contextDate === 'string' || typeof contextDate === 'number' ? contextDate : Date.now());
+    var currentDate = dateArgOrNow_mm_(contextDate);
 
     // Calculate the date for thresholdday - Day before yesterday.
     var thresholdday = new Date(currentDate);
