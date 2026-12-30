@@ -1497,6 +1497,7 @@ if (typeof module !== 'undefined' && module.exports) {
     resetPaxCacheRequestStats_: resetPaxCacheRequestStats_,
     purgeStalePaxCache_: purgeStalePaxCache_,
     purgeStalePaxCache: purgeStalePaxCache,
+    setupPaxCachePurgeTrigger_: setupPaxCachePurgeTrigger_,
     PAX_CACHE_PURGE_RETENTION_DAYS_: PAX_CACHE_PURGE_RETENTION_DAYS_,
     collectKnownTrackerSheetIds_: collectKnownTrackerSheetIds_,
     extractSheetIdFromPaxCacheKey_: extractSheetIdFromPaxCacheKey_,

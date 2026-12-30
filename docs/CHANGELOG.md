@@ -26,6 +26,8 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
+- **Fixed: sign-up could pre-fill an older month's goals and team** — it now uses your latest month, whatever order the history sheet is in (F3Go30-yvjz).
+- **Fixed: unused check-in links are cleared nightly again** — links never reopened expire after 14 days and others after 60 days without use (F3Go30-30gp).
 - **Fixed: tracker creation could fail with "too many triggers"** — leftover triggers are now cleared automatically, and test environments no longer add any (F3Go30-n2yi).
 - **Check-in animations** — logging today or yesterday now plays a short animation and line at the button, with calmer ones for a second miss or an ended streak; older days get a checkmark. Phones set to reduce motion see a still icon (F3Go30-koqf.2).
 - **Fixed: a saved bonus could be missing from your bonus list** — a bonus just saved could stay off the list, and look like it had failed, so it got entered twice (F3Go30-5c2a.21).

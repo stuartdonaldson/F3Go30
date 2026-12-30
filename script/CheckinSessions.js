@@ -90,9 +90,16 @@ function getScriptPropertiesSnapshot_cs_() {
 }
 
 function _setCheckinSessionRosterIndex_(index) {
+  var serialized = JSON.stringify(index || {});
   try {
-    scriptProps_cs_().setProperty(CHECKIN_SESSION_ROSTER_PROPERTY_, JSON.stringify(index || {}));
-  } catch (e) { /* best-effort — next resolve/cleanup rebuilds it from the live sheet anyway */ }
+    scriptProps_cs_().setProperty(CHECKIN_SESSION_ROSTER_PROPERTY_, serialized);
+  } catch (e) {
+    // Best-effort: the old index stays. Its entries are still keyed by guid, and writers verify the
+    // row against the sheet. Logged because a silently frozen index costs a sheet scan per miss.
+    GasLogger.log('checkinSession.rosterIndex.writeFailed', {
+      level: 'warn', error: e.message, entries: Object.keys(index || {}).length, count: serialized.length // characters
+    });
+  }
 }
 
 // F3Go30-ptbf: per-execution memo for resolveCheckinSession_, keyed by the `spreadsheet` object
@@ -219,8 +226,8 @@ function _checkinSessionIndexEntryFromRow_(row, rowNumber) {
 
 /**
  * Reverse lookup: find the session a given PAX already holds, keyed by their {f3Name, email}
- * rather than by guid. Scans bottom-up and returns the most recent (last-written) match, so a
- * PAX with several device sessions gets handed their newest one. Case-insensitive on both
+ * rather than by guid. Returns the match with the latest Last Used At whatever the row order (a
+ * tie goes to the lower row), so a PAX with several device sessions gets the one in use. Case-insensitive on both
  * fields; both must match. Returns {guid, row, f3Name, email, createdAt, lastUsedAt} or null.
  *
  * Unlike resolveCheckinSession_'s guid path there's no roster-index fast lane here — the index
@@ -236,21 +243,18 @@ function findCheckinSessionByIdentity_(spreadsheet, f3Name, email) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return null;
   var values = sheet.getRange(2, 1, lastRow - 1, CHECKIN_SESSIONS_HEADERS_.length).getValues();
-  for (var i = values.length - 1; i >= 0; i--) {
+  var best = null;
+  var bestTime = -Infinity;
+  for (var i = 0; i < values.length; i++) {
     var r = values[i];
-    if (normalizeCheckinIdentityField_(r[CHECKIN_SESSION_COL_F3NAME_]) === wantName &&
-        normalizeCheckinIdentityField_(r[CHECKIN_SESSION_COL_EMAIL_]) === wantEmail) {
-      return {
-        guid: r[CHECKIN_SESSION_COL_ID_],
-        row: i + 2,
-        f3Name: r[CHECKIN_SESSION_COL_F3NAME_],
-        email: r[CHECKIN_SESSION_COL_EMAIL_],
-        createdAt: r[CHECKIN_SESSION_COL_CREATED_],
-        lastUsedAt: r[CHECKIN_SESSION_COL_LAST_USED_],
-      };
-    }
+    if (normalizeCheckinIdentityField_(r[CHECKIN_SESSION_COL_F3NAME_]) !== wantName ||
+        normalizeCheckinIdentityField_(r[CHECKIN_SESSION_COL_EMAIL_]) !== wantEmail) continue;
+    var usedTime = new Date(r[CHECKIN_SESSION_COL_LAST_USED_]).getTime() || 0;
+    if (usedTime < bestTime) continue;
+    bestTime = usedTime;
+    best = Object.assign({ guid: r[CHECKIN_SESSION_COL_ID_] }, _checkinSessionIndexEntryFromRow_(r, i + 2));
   }
-  return null;
+  return best;
 }
 
 /**
@@ -332,28 +336,73 @@ function resolveOrCreateCheckinSessionGuid_(spreadsheet, f3Name, email) {
 }
 
 /**
- * Single-cell write, no lock — see file header on why this must stay lock-free. When `guid` is
- * given (every real caller has it), also patches the roster index's cached lastUsedAt for that
- * guid in place (F3Go30-ptbf) — an unlocked read-modify-write of the index blob, same as the
- * live-scan self-heal below; a lost update here only means one revisit's lastUsedAt is a beat
- * stale, never a wrong identity, so it doesn't need the create-path's lock. Without this the
- * widened index (which now answers resolveCheckinSession_ hits without touching the sheet) would
- * go stale on the very first bookmarked revisit and firstUse would wrongly read true forever
- * after.
+ * The row holding `guid`: `hintRow` if it still does, otherwise found by scanning the id column
+ * (rows move when the sheet is sorted by hand or rewritten by cleanup).
+ * @returns {{row: number, values: Array, moved: boolean}|null}
+ */
+function _findCheckinSessionRow_(sheet, hintRow, guid) {
+  var lastRow = sheet.getLastRow();
+  var width = CHECKIN_SESSIONS_HEADERS_.length;
+  if (hintRow >= 2 && hintRow <= lastRow) {
+    var hinted = sheet.getRange(hintRow, 1, 1, width).getValues()[0];
+    if (hinted[CHECKIN_SESSION_COL_ID_] === guid) return { row: hintRow, values: hinted, moved: false };
+  }
+  if (lastRow < 2) return null;
+  var all = sheet.getRange(2, 1, lastRow - 1, width).getValues();
+  for (var i = 0; i < all.length; i++) {
+    if (all[i][CHECKIN_SESSION_COL_ID_] === guid) return { row: i + 2, values: all[i], moved: true };
+  }
+  return null;
+}
+
+/**
+ * Bumps Last Used At with a single-cell write, no lock — see file header on why this must stay
+ * lock-free. `sessionRow` is only a hint: the row is verified to hold `guid` first, and the roster
+ * index is repaired when it does not (or the entry dropped when the guid is gone).
+ *
+ * A Last Used At in the future is a deliberate never-expire marker (hand-entered, e.g. 2099) and
+ * is left as is.
+ *
+ * Also patches the roster index's cached lastUsedAt (F3Go30-ptbf) — an unlocked read-modify-write
+ * of the index blob; a lost update only means one revisit's lastUsedAt is a beat stale, never a
+ * wrong identity. Without it the index (which answers resolveCheckinSession_ hits without touching
+ * the sheet) would go stale on the first bookmarked revisit and firstUse would wrongly read true
+ * forever after.
  */
 function touchCheckinSession_(spreadsheet, sessionRow, guid) {
-  var sheet = _openOrCreateCheckinSessionsSheet_(spreadsheet);
-  var nowIso = new Date().toISOString();
-  sheet.getRange(sessionRow, CHECKIN_SESSION_COL_LAST_USED_ + 1).setValue(nowIso);
   if (!guid) return;
+  var sheet = _openOrCreateCheckinSessionsSheet_(spreadsheet);
+  var found = _findCheckinSessionRow_(sheet, sessionRow, guid);
+  var lastUsedAt = null;
+  if (found) {
+    var current = found.values[CHECKIN_SESSION_COL_LAST_USED_];
+    if (new Date(current).getTime() > Date.now()) {
+      lastUsedAt = current;
+    } else {
+      lastUsedAt = new Date().toISOString();
+      sheet.getRange(found.row, CHECKIN_SESSION_COL_LAST_USED_ + 1).setValue(lastUsedAt);
+    }
+  }
   try {
     var index = _getCheckinSessionRosterIndex_();
-    var entry = index[guid];
-    if (entry && typeof entry === 'object' && entry.row) {
-      entry.lastUsedAt = nowIso;
-      _setCheckinSessionRosterIndex_(index);
+    if (!found) {
+      var bucket = checkinSessionResolveMemoBucket_(spreadsheet);
+      if (bucket) bucket[guid] = null;
+      if (!index[guid]) return;
+      delete index[guid];
+    } else {
+      var entry = index[guid];
+      if (found.moved) {
+        entry = index[guid] = _checkinSessionIndexEntryFromRow_(found.values, found.row);
+      } else if (!entry || typeof entry !== 'object') {
+        return;
+      }
+      entry.lastUsedAt = lastUsedAt;
     }
-  } catch (e) { /* best-effort — a stale/missing index entry self-heals on next resolve */ }
+    _setCheckinSessionRosterIndex_(index);
+  } catch (e) {
+    GasLogger.log('checkinSession.touch.indexPatchFailed', { level: 'warn', error: e.message });
+  }
 }
 
 /**
@@ -427,11 +476,29 @@ function createOrTouchCheckinSession_(spreadsheet, guid, f3Name, email, createdA
  * never revisited past CHECKIN_SESSION_ABANDONED_DAYS_, or unused at all for
  * CHECKIN_SESSION_STALE_DAYS_ regardless of history — then rebuilds the roster index from
  * whatever's left, which is simpler and safer than patching every remaining row's index entry
- * by hand after a batch delete shifts row numbers.
+ * by hand after a batch delete shifts row numbers. Holds the script lock (as session creation
+ * does) because it rewrites the rows; skips the night when the lock is busy.
+ * A future Last Used At (never-expire marker) has a negative age, so neither rule matches it.
  * @param {Date=} now Injectable for tests; defaults to the real current time.
  */
 function cleanupStaleCheckinSessions_(now) {
-  now = now || new Date();
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+  } catch (e) {
+    GasLogger.log('cleanupStaleCheckinSessions_.lockFailed', { level: 'warn', error: e.message });
+    return { skipped: 'lock' };
+  }
+  try {
+    var result = _purgeStaleCheckinSessionRows_(now || new Date());
+    if (SpreadsheetApp.flush) SpreadsheetApp.flush();
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function _purgeStaleCheckinSessionRows_(now) {
   var spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = _openOrCreateCheckinSessionsSheet_(spreadsheet);
   var lastRow = sheet.getLastRow();
@@ -539,5 +606,6 @@ if (typeof module !== 'undefined' && module.exports) {
     resetCheckinSessionResolveMemo_: resetCheckinSessionResolveMemo_,
     _getCheckinSessionRosterIndex_: _getCheckinSessionRosterIndex_,
     _setCheckinSessionRosterIndex_: _setCheckinSessionRosterIndex_,
+    setupCheckinSessionCleanupTrigger_: setupCheckinSessionCleanupTrigger_,
   };
 }

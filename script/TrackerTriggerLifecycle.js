@@ -31,6 +31,13 @@ var trackerTriggerLifecycleGo30ToolsModule_ = gasRequire_('./go30tools.js', ['_r
 var ttlReadTrackerDbRowsBySheetId_ = trackerTriggerLifecycleGo30ToolsModule_._readTrackerDbRowsBySheetId_;
 var ttlListNamespaceRegistryRows_ = trackerTriggerLifecycleGo30ToolsModule_._listNamespaceRegistryRows_;
 var ttlTrackerNameExclusionReason_ = trackerTriggerLifecycleGo30ToolsModule_._trackerNameExclusionReason_;
+var trackerTriggerLifecycleSessionsModule_ = gasRequire_('./CheckinSessions.js', ['setupCheckinSessionCleanupTrigger_']);
+var trackerTriggerLifecyclePaxCacheModule_ = gasRequire_('./PaxCache.js', ['setupPaxCachePurgeTrigger_']);
+// Nightly cleanups the sync keeps installed (both are among the fixed triggers counted below).
+var TTL_NIGHTLY_CLEANUPS_ = [
+  { handler: 'cleanupStaleCheckinSessions', setup: trackerTriggerLifecycleSessionsModule_.setupCheckinSessionCleanupTrigger_ },
+  { handler: 'purgeStalePaxCache', setup: trackerTriggerLifecyclePaxCacheModule_.setupPaxCachePurgeTrigger_ }
+];
 var TTL_TRACKER_EDIT_HANDLER_ = 'handleTrackerEdit_';
 // Leaves room under Apps Script's 20-per-user-per-script cap for the 6 fixed triggers
 // (test/test_contract_trigger_creators.js holds the sum to 20 or less).
@@ -262,6 +269,39 @@ function ttlCreateMissingEditTriggers_(desired, detail) {
 }
 
 /**
+ * Installs whichever nightly cleanup trigger is absent (F3Go30-30gp). A present one is left alone.
+ * Under the script lock, re-listing inside it, so overlapping syncs cannot install two.
+ */
+function ttlEnsureNightlyCleanupTriggers_(detail) {
+  function missing() {
+    var have = {};
+    ScriptApp.getProjectTriggers().forEach(function(t) { have[t.getHandlerFunction()] = true; });
+    return TTL_NIGHTLY_CLEANUPS_.filter(function(c) { return !have[c.handler]; });
+  }
+  if (!missing().length) return;
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (e) {
+    GasLogger.log('syncTrackerTriggers_.lockFailed', { error: e.message });
+    return;
+  }
+  try {
+    missing().forEach(function(cleanup) {
+      try {
+        cleanup.setup();
+        detail.push({ handler: cleanup.handler, action: 'cleanup_trigger_installed' });
+      } catch (err) {
+        GasLogger.log('syncTrackerTriggers_.cleanupTriggerFailed', { name: cleanup.handler, error: err.message });
+      }
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
  * GAS orchestration: reads the bound and non-smoke namespace TrackerDBs, computes the desired set
  * (planDesiredEditTriggers_), deletes what is not in it, then creates what is missing.
  * An empty bound TrackerDB (a rebuild in progress, or a run from a monthly copy's own script
@@ -324,6 +364,7 @@ function syncTrackerTriggers_(spreadsheet, today) {
   var removed = ttlDeleteUndesiredEditTriggers_(plan.desired, detail);
   ensureTeamDb();
   var backfilledCount = ttlCreateMissingEditTriggers_(plan.desired, detail);
+  ttlEnsureNightlyCleanupTriggers_(detail);
 
   return summary({
     backfilledCount: backfilledCount,

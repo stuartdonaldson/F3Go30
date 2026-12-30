@@ -56,10 +56,20 @@ function world_(trackers, namespaces) {
       releaseLock: () => {}
     })
   };
+  global.Session = { getScriptTimeZone: () => 'America/Los_Angeles' };
   global.ScriptApp = {
     getProjectTriggers: () => triggers.slice(),
     deleteTrigger: (t) => { triggers.splice(triggers.indexOf(t), 1); },
     newTrigger: (handler) => ({
+      timeBased: () => {
+        const builder = {};
+        ['everyDays', 'inTimezone', 'atHour', 'nearMinute'].forEach((name) => { builder[name] = () => builder; });
+        builder.create = () => {
+          if (triggers.length >= 20) throw new Error('This script has too many triggers.');
+          triggers.push(trigger_(handler, null));
+        };
+        return builder;
+      },
       forSpreadsheet: (ss) => ({
         onEdit: () => ({
           create: () => {
@@ -189,6 +199,20 @@ const editSources_ = () => triggers.filter((t) => t.getHandlerFunction() === 'ha
   assert.throws(() => copyTemplateToNewEnvironment_('smoke-x', 'source', 3, 'smoke'), /Server error/);
   assert.equal(trackerCopies, 2, 'the failure happens after one tracker was copied');
   assert.equal(triggers.length, 0);
+})();
+
+// F3Go30-30gp: the sync installs the two nightly cleanups once each, never for an empty TrackerDB.
+(function() {
+  const count = (handler) => triggers.filter((t) => t.getHandlerFunction() === handler).length;
+  const bound = world_([['cur', '2026-07']]);
+  syncTrackerTriggers_(bound, TODAY);
+  const second = syncTrackerTriggers_(bound, TODAY);
+  assert.equal(count('cleanupStaleCheckinSessions'), 1);
+  assert.equal(count('purgeStalePaxCache'), 1);
+  assert.equal(second.triggerCount, 4); // edit, TeamDB, two cleanups
+
+  syncTrackerTriggers_(world_([]), TODAY);
+  assert.equal(count('cleanupStaleCheckinSessions') + count('purgeStalePaxCache'), 0);
 })();
 
 console.log('test_tracker_trigger_sync.js: all assertions passed');

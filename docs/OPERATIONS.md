@@ -487,8 +487,12 @@ visible only when the spreadsheet is opened by the owner account.
 > workflow. No form-submit trigger is installed for any tracker (ADR-024); daily −1 marking and nag-email triggers are installed once,
 > on the Template, via "Initialize Template Dispatch Triggers". Both dispatch to the correct
 > tracker by resolving against `TrackerDB` or the firing event (ADR-010). A fourth trigger,
-> `cleanupStaleCheckinSessions` (`CheckinSessions.js`), is installed the same way and prunes
-> abandoned/stale check-in bookmark sessions nightly — it does not resolve a tracker, since the
+> `cleanupStaleCheckinSessions` (`CheckinSessions.js`), and `purgeStalePaxCache` below, are also
+> installed by the trigger sync whenever absent (every deploy, nightly, tracker creation;
+> F3Go30-30gp), so no menu step is needed for them. The session cleanup prunes
+> abandoned (never revisited, 14 days) and stale (unused, 60 days) check-in bookmark sessions
+> nightly; a `Last Used At` set in the future (e.g. 2099) marks a session that never expires, and
+> neither a revisit nor the cleanup changes it. Rows may be re-sorted by hand. The cleanup — it does not resolve a tracker, since the
 > `CheckinSessions` sheet lives on the Template itself. A fifth trigger, `purgeStalePaxCache`
 > (`PaxCache.js`, F3Go30-440b.2), also runs nightly on the Template and purges PaxCache
 > Script Properties entries (`go30pax:`/`go30idx:`, plus `go30hist:` — the rolling history window,
