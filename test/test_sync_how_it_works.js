@@ -81,17 +81,21 @@ function testBuildStandalonePageWrapsFragment() {
 }
 
 // F3Go30-h3xy: the sync must not drop the standalone-page-only home-screen guide.
+// F3Go30-g7un: runs against a temp copy — other test files read static-pages/src concurrently.
 function testSyncKeepsHomeScreenGuideAndIsIdempotent() {
   const { execFileSync } = require('child_process');
   const fs = require('fs');
+  const os = require('os');
   const path = require('path');
   const root = path.resolve(__dirname, '..');
-  const page = path.join(root, 'static-pages', 'src', 'how-it-works.html');
-  const index = path.join(root, 'static-pages', 'src', 'index.html');
-  const origPage = fs.readFileSync(page, 'utf8');
-  const origIndex = fs.readFileSync(index, 'utf8');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-how-it-works-'));
+  const page = path.join(dir, 'how-it-works.html');
+  const index = path.join(dir, 'index.html');
   try {
-    const sync = () => execFileSync('node', [path.join(root, 'tools', 'sync-how-it-works.js')], { cwd: root, stdio: 'pipe' });
+    for (const file of [page, index]) {
+      fs.copyFileSync(path.join(root, 'static-pages', 'src', path.basename(file)), file);
+    }
+    const sync = () => execFileSync('node', [path.join(root, 'tools', 'sync-how-it-works.js'), '--src-dir', dir], { cwd: root, stdio: 'pipe' });
     sync();
     const once = fs.readFileSync(page, 'utf8');
     assert.ok(once.includes('id="save-to-home-screen"'), 'guide section id survives sync');
@@ -101,8 +105,7 @@ function testSyncKeepsHomeScreenGuideAndIsIdempotent() {
     sync();
     assert.strictEqual(fs.readFileSync(page, 'utf8'), once, 'second sync is idempotent');
   } finally {
-    fs.writeFileSync(page, origPage, 'utf8');
-    fs.writeFileSync(index, origIndex, 'utf8');
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

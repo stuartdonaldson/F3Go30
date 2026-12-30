@@ -23,15 +23,17 @@
  * step.
  *
  * Usage:
- *   node tools/sync-how-it-works.js
+ *   node tools/sync-how-it-works.js [--src-dir <dir>]
+ *
+ * --src-dir names the directory holding index.html and how-it-works.html (default
+ * static-pages/src); the test points it at a temporary copy (F3Go30-g7un).
  */
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const INTRO_MD_PATH = path.join(ROOT, 'docs', 'Go30-Intro.md');
-const PWA_INDEX_HTML_PATH = path.join(ROOT, 'static-pages', 'src', 'index.html');
-const STATIC_PAGE_PATH = path.join(ROOT, 'static-pages', 'src', 'how-it-works.html');
+const DEFAULT_SRC_DIR = path.join(ROOT, 'static-pages', 'src');
 
 const START_MARKER = '<!-- HOW-IT-WORKS:START -->';
 const END_MARKER = '<!-- HOW-IT-WORKS:END -->';
@@ -103,27 +105,31 @@ ${fragment}${guide ? `\n\n${guide}` : ''}
 `;
 }
 
-function main() {
+function main(srcDir) {
+  const indexPath = path.join(srcDir, 'index.html');
+  const pagePath = path.join(srcDir, 'how-it-works.html');
   const introMd = fs.readFileSync(INTRO_MD_PATH, 'utf8');
   const fragment = extractFragment_(introMd);
   const guide = extractGuide_(introMd);
 
-  const before = fs.readFileSync(PWA_INDEX_HTML_PATH, 'utf8');
+  const before = fs.readFileSync(indexPath, 'utf8');
   const after = replaceMarkers_(before, fragment);
   if (after !== before) {
-    fs.writeFileSync(PWA_INDEX_HTML_PATH, after, 'utf8');
-    console.log(`synced: ${path.relative(ROOT, PWA_INDEX_HTML_PATH)}`);
+    fs.writeFileSync(indexPath, after, 'utf8');
+    console.log(`synced: ${path.relative(ROOT, indexPath)}`);
   } else {
-    console.log(`up to date: ${path.relative(ROOT, PWA_INDEX_HTML_PATH)}`);
+    console.log(`up to date: ${path.relative(ROOT, indexPath)}`);
   }
 
-  fs.mkdirSync(path.dirname(STATIC_PAGE_PATH), { recursive: true });
-  fs.writeFileSync(STATIC_PAGE_PATH, buildStandalonePage_(fragment, guide), 'utf8');
-  console.log(`wrote: ${path.relative(ROOT, STATIC_PAGE_PATH)}`);
+  fs.mkdirSync(path.dirname(pagePath), { recursive: true });
+  fs.writeFileSync(pagePath, buildStandalonePage_(fragment, guide), 'utf8');
+  console.log(`wrote: ${path.relative(ROOT, pagePath)}`);
 }
 
 if (require.main === module) {
-  main();
+  const flag = process.argv.indexOf('--src-dir');
+  if (flag !== -1 && !process.argv[flag + 1]) throw new Error('--src-dir needs a directory');
+  main(flag === -1 ? DEFAULT_SRC_DIR : path.resolve(process.argv[flag + 1]));
 }
 
 module.exports = { extractFragment_, extractGuide_, replaceMarkers_, buildStandalonePage_ };
