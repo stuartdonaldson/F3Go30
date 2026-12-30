@@ -1922,6 +1922,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		upsertPaxDbRow_: upsertPaxDbRow_,
 		refreshPaxDbForTracker_: refreshPaxDbForTracker_,
 		findMostRecentPaxRecordForName_: findMostRecentPaxRecordForName_,
+		_findMostRecentPaxRecordByPredicate_: _findMostRecentPaxRecordByPredicate_,
 		findMostRecentPaxRecordForEmail_: findMostRecentPaxRecordForEmail_,
 		deletePaxDbRowsBySheetId_: deletePaxDbRowsBySheetId_,
 		_readPaxDbRowsBySheetId_: _readPaxDbRowsBySheetId_,

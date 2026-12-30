@@ -16,6 +16,9 @@ var sortTrackerSheet_ = signupWebappAddResponseModule_.sortTrackerSheet_;
 
 var resolveResponseColumns = signupWebappResponseUtilsModule_.resolveResponseColumns;
 
+var signupWebappGo30ToolsModule_ = gasRequire_('./go30tools.js', ['_findMostRecentPaxRecordByPredicate_']);
+var findMostRecentPaxRecordByPredicate_sw_ = signupWebappGo30ToolsModule_._findMostRecentPaxRecordByPredicate_;
+
 var signupWebappPaxCacheModule_ = gasRequire_('./PaxCache.js', ['deletePaxCacheRow_', 'upsertPaxGoalsForMonth_', 'patchPaxRosterIndex_']);
 var deletePaxCacheRow_sw_ = signupWebappPaxCacheModule_.deletePaxCacheRow_;
 var upsertPaxGoalsForMonth_sw_ = signupWebappPaxCacheModule_.upsertPaxGoalsForMonth_;
@@ -423,52 +426,34 @@ function readResponsesSheetState_(spreadsheet) {
 
 /**
  * Searches PaxDB for a matching PAX by F3 Name + Email (case-insensitive, trimmed).
- * Returns the most recent PaxDB row for that PAX if found, or null.
+ * Returns the PaxDB row for that PAX with the latest Date, whatever the row order, or null.
  * @param {Spreadsheet} templateSpreadsheet The Template spreadsheet (contains PaxDB)
  * @param {string} f3Name F3 Name to search for
  * @param {string} email Email to search for
  * @returns {Object|null} Matching PaxDB row or null
  */
 function findPaxDbMatch_(templateSpreadsheet, f3Name, email) {
-  var paxDbSheet = templateSpreadsheet.getSheetByName('PaxDB');
-  if (!paxDbSheet) return null;
-
-  var data = paxDbSheet.getDataRange().getValues();
-  if (data.length < 2) return null; // header + at least one row
-
-  var headers = data[0];
-  var f3NameIdx = headers.indexOf('F3 Name');
-  var emailIdx = headers.indexOf('Email');
-  if (f3NameIdx === -1 || emailIdx === -1) return null;
-
   var normName = normalizeIdentityValue_(f3Name);
   var normEmail = normalizeIdentityValue_(email);
   if (!normName || !normEmail) return null;
 
-  // Search for matching row (scan backwards to get most recent entry for this PAX)
-  for (var i = data.length - 1; i >= 1; i--) {
-    var row = data[i];
-    var rowName = normalizeIdentityValue_(row[f3NameIdx]);
-    var rowEmail = normalizeIdentityValue_(row[emailIdx]);
-    if (rowName === normName && rowEmail === normEmail) {
-      // Build a simplified match object from PaxDB row
-      return {
-        f3Name: row[f3NameIdx],
-        email: row[emailIdx],
-        sheetId: row[headers.indexOf('SheetId')] || '',
-        team: row[headers.indexOf('Team')] || '',
-        who: row[headers.indexOf('WHO')] || '',
-        what: row[headers.indexOf('WHAT')] || '',
-        how: row[headers.indexOf('HOW')] || '',
-        teamType: row[headers.indexOf('Team Type')] || '',
-        otherTeam: row[headers.indexOf('Other Team')] || '',
-        phone: row[headers.indexOf('Phone')] || '',
-        nagEmail: row[headers.indexOf('NAG Email')] || ''
-      };
-    }
-  }
-
-  return null;
+  var row = findMostRecentPaxRecordByPredicate_sw_('findPaxDbMatch_', templateSpreadsheet, null, function(r) {
+    return normalizeIdentityValue_(r.f3Name) === normName && normalizeIdentityValue_(r.email) === normEmail;
+  });
+  if (!row) return null;
+  return {
+    f3Name: row.f3Name,
+    email: row.email,
+    sheetId: row.sheetId,
+    team: row.team,
+    who: row.who,
+    what: row.what,
+    how: row.how,
+    teamType: row.teamType,
+    otherTeam: row.otherTeam,
+    phone: row.phone,
+    nagEmail: row.nagEmail
+  };
 }
 
 /**
