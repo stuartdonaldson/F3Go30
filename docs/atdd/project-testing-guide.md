@@ -320,8 +320,8 @@ make judgement calls auditable instead of prose: `ENTRY_POINT_CLASSES` (which of
 classes each entry belongs to) and `ENTRY_POINT_READ_ONLY_EXEMPT` (every route, render or menu
 item deliberately *not* registered, each with the reason it writes nothing).
 
-The registry holds **49** state-modifying entry points, of which **15** carry a charter-journey
-call-site today and **34** are explicitly enumerated as **deferred** (umbrella bead `F3Go30-y8j7`,
+The registry holds **48** state-modifying entry points, of which **15** carry a charter-journey
+call-site today and **33** are explicitly enumerated as **deferred** (umbrella bead `F3Go30-y8j7`,
 partitioned by call-site class into `.1`–`.4`; `.1` — the `cmd=checkin`/`cmd=signup` product
 entry points — closed all five of its entries). Each deferral opens with `[backlog]` (a real gap
 a bead converts) or `[permanent]` (driving it inside a suite run is destructive or meaningless —
@@ -337,7 +337,7 @@ numbers with `node test/contract/entryPointRegistry.js --counts`.
 |---|---|---|---|---|
 | `cmd=checkin` doPost actions | 7 | 6 | 1 | `script/dashboardWebapp.js` — six covered: `identify`, `checkin`, `bonusAdd`, `bonusEdit`, `clientTelemetry`, `siteFeedback` (F3Go30-y8j7.1); `logout` deferred (node-tested only, no charter-journey call-site yet — F3Go30-1pqo.2) |
 | `cmd=signup` doPost actions | 3 | 3 | 0 | `script/WebApp.js` → `script/signupWebapp.js` — all three covered: `identify`, `save`, `feedback` (F3Go30-y8j7.1) |
-| `cmd=admin` doPost actions | 25 | 4 | 21 | `script/WebApp.js` — mostly operator/test tooling; registered because it writes, deferred because it is not product surface. `createTrackerForMonth` and `cleanupTracker` are covered by `tracker-create-without-form-live-check` (F3Go30-61ln.5) |
+| `cmd=admin` doPost actions | 24 | 4 | 20 | `script/WebApp.js` — mostly operator/test tooling; registered because it writes, deferred because it is not product surface. `createTrackerForMonth` and `cleanupTracker` are covered by `tracker-create-without-form-live-check` (F3Go30-61ln.5) |
 | `doGet` / `doPost` routes | 1 | 1 | 0 | `script/WebApp.js` — `doPost` is the single front door (secret gate + entry log); the four `doGet` routes render or read and are exempt |
 | Installable and simple triggers | 7 | 1 | 6 | `handleTrackerEdit_` covered; TeamDB edit (`handleTeamDbEdit_`), auto-generate, minus-one, nag and the two cleanup sweeps deferred |
 | Sheet menu items | 6 | 0 | 6 | `script/onOpen.js` — none covered: `copyAndInit` is a `[backlog]` deferral (F3Go30-53lq; its GAS-editor spec was retired, F3Go30-4x33); the trigger-management items are permanent exemptions |

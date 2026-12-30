@@ -136,6 +136,19 @@ function scanTrackers(opts) {
 }
 
 /**
+ * The one test for "this file name is not a real monthly tracker" — shared by the folder scan,
+ * CopyTemplate.js's tracker selection and the edit-trigger sync.
+ * @param {*} name Spreadsheet name.
+ * @returns {?string} 'name_smoke', 'name_expired', or null for a real tracker.
+ */
+function _trackerNameExclusionReason_(name) {
+	var text = String(name || '');
+	if (text.indexOf('(Smoke)') !== -1) return 'name_smoke';
+	if (text.indexOf('(Expired)') !== -1) return 'name_expired';
+	return null;
+}
+
+/**
  * Pure source-qualification filter for the scanTrackers folder walk (F3Go30-xj1q.2). Excludes
  * any file whose name contains "(Smoke)" or "(Expired)" (same convention as CopyTemplate.js's
  * selectRecentRealTrackerRows_, which applies the equivalent filter to TrackerDB rows rather
@@ -150,13 +163,7 @@ function _qualifySourceFiles_(filesById) {
 	Object.keys(filesById || {}).forEach(function(sheetId) {
 		var fileMeta = filesById[sheetId] || {};
 		var name = fileMeta.name || '';
-		var reason = null;
-
-		if (name.indexOf('(Smoke)') !== -1) {
-			reason = 'name_smoke';
-		} else if (name.indexOf('(Expired)') !== -1) {
-			reason = 'name_expired';
-		}
+		var reason = _trackerNameExclusionReason_(name);
 
 		if (reason) {
 			excluded.push({ id: sheetId, name: name, reason: reason, fileMeta: fileMeta });
@@ -1938,6 +1945,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		setCachedTrackerDbAvailableMonths_: setCachedTrackerDbAvailableMonths_,
 		invalidateTrackerDbAvailableMonthsCache_: invalidateTrackerDbAvailableMonthsCache_,
 		_updatePaxDB: _updatePaxDB,
+		_trackerNameExclusionReason_: _trackerNameExclusionReason_,
 		_qualifySourceFiles_: _qualifySourceFiles_,
 		_logExcludedSourceArtifacts_: _logExcludedSourceArtifacts_,
 		TRACKER_DB_HEADERS_: TRACKER_DB_HEADERS_,

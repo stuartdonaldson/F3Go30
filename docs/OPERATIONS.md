@@ -278,7 +278,11 @@ deploying or initializing anything:
    addressable via `ns=<folderName>` on webapp/admin requests (ADR-014 D1) — request-driven paths
    are unaffected by this gap.
 
-Deliberately out of scope: triggers, TinyURL short links, Script Properties,
+Edit triggers: the copy ends with the trigger sync, which gives a `demo`/`regional` namespace's
+trackers edit triggers (within the limit of 12, DESIGN.md) and a `smoke` namespace none. `Kind`
+defaults to `smoke`, so pass `--kind demo` for an environment that will be edited by hand.
+
+Deliberately out of scope: other triggers, TinyURL short links, Script Properties,
 and any deployment. Bringing the new environment live (initializing triggers, deploying its own
 web app) is a separate, manual step — see `script/CopyTemplate.js`'s file
 header. Teardown (removing the `NamespaceDB` row and optionally trashing the folder) is the

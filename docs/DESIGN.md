@@ -26,6 +26,18 @@ Properties (Axiom token, GasLogger config, URL-shortener keys) are configured on
 Template, and are visible to every dispatched operation — they previously had to be re-entered
 per copy because `SpreadsheetApp.copy()` never duplicates Script Properties.
 
+**Edit triggers (F3Go30-n2yi)** are the one per-tracker trigger. `syncTrackerTriggers_`
+(`TrackerTriggerLifecycle.js`) is their only creator and only sweep: it makes them match a desired
+set rather than reacting to listed rows, so a skipped teardown or aborted copy heals on the next run.
+
+- Desired: previous, current and next month, not "(Expired)"/"(Smoke)", not trashed, from the bound
+  `TrackerDB` then from non-`smoke` namespaces.
+- Limit: 12, bound trackers first, leaving room under Apps Script's 20-per-user-per-script cap for
+  the six fixed triggers. A tracker over the limit can show stale cached values for up to 6 hours.
+- Runs on tracker creation, namespace copy and teardown, nightly, every deploy, and on demand
+  (`syncTrackerTriggers`, always the bound spreadsheet).
+- An empty bound `TrackerDB` read changes no per-tracker trigger.
+
 **Namespace-scoped environments (ADR-014)** let a request redirect its spreadsheet resolution to
 a registered `NamespaceDB` template copy instead of the bound Template — this is what
 `tools/smokeTestNamespace.js` provisions today. Request-driven paths (signup, check-in, admin)
