@@ -26,13 +26,17 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
+---
+
+## v2.6.14 — Check-ins respond at the tap and are resent if they fail to save (PROD, 2026-12-30)
+
 - **Fixed: a check-in sent around midnight could land on the wrong day** — it is now recorded on the day the screen showed when you tapped, even if it waited to be sent. A screen left open overnight moves Today and Yesterday to the new day, as does a phone in a different time zone from the server (F3Go30-4zjj).
 - **Check-ins respond at the tap** — your choice and its animation show immediately, with a small "not saved yet" mark until the server confirms; if the save fails the previous status comes back with the usual error (F3Go30-4zjj).
 - **A check-in that didn't save is resent** — the phone keeps it and sends it again the next time you open or return to the app, and tells you. This includes a save the server reports it could not complete. It is dropped instead if that day was changed elsewhere or it is more than 3 days old (F3Go30-4zjj).
 - **Fixed: sign-up could pre-fill an older month's goals and team** — it now uses your latest month, whatever order the history sheet is in (F3Go30-yvjz).
 - **Fixed: unused check-in links are cleared nightly again** — links never reopened expire after 14 days and others after 60 days without use (F3Go30-30gp).
 - **Fixed: tracker creation could fail with "too many triggers"** — leftover triggers are now cleared automatically, and test environments no longer add any (F3Go30-n2yi).
-- **Check-in animations** — logging today or yesterday now plays a short animation and line at the button, with calmer ones for a second miss or an ended streak; a second miss and older days get a checkmark. Phones set to reduce motion see a still icon (F3Go30-koqf.2).
+- **Check-in animations** — logging today or yesterday now plays a short animation and line at the button, with calmer ones for a second miss or an ended streak; a second miss and older days get a checkmark. Phones set to reduce motion see a still icon. The animations are switched off until turned on for the site (F3Go30-koqf.2).
 - **Fixed: a saved bonus could be missing from your bonus list** — a bonus just saved could stay off the list, and look like it had failed, so it got entered twice (F3Go30-5c2a.21).
 
 ---
