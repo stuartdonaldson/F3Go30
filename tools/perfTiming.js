@@ -34,7 +34,7 @@
  *
  * Usage:
  *   node tools/perfTiming.js [iterations] [--local-static]
- *     --local-static  serve static-pages/src/index.html from a local http.createServer()
+ *     --local-static  serve static-pages/src/index.html from a local static server
  *                     instead of the real published SIT GitHub Pages URL. Useful for quick
  *                     iteration without a `npm run deploy:sit` publish step, but understates
  *                     real-world latency (no network hop/CDN/TLS/DNS) — the default (real
@@ -50,12 +50,11 @@
 const { chromium } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
-const http = require('http');
 const crypto = require('crypto');
 const { staticBaseUrl } = require('./static-urls.js');
+const { startStaticServer_ } = require('../tests/playwright/live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const STATIC_DIR = path.join(ROOT, 'static-pages', 'src');
 const RESULTS_DIR = path.join(ROOT, 'tools', 'perf-results');
 
 // Real published SIT static surface (GitHub Pages) — see script/version.js's
@@ -74,23 +73,6 @@ function loadSettings() {
   const p = path.join(ROOT, 'local.settings.json');
   if (!fs.existsSync(p)) throw new Error('local.settings.json not found');
   return JSON.parse(fs.readFileSync(p, 'utf8'));
-}
-
-/** Static file server — origin is http://127.0.0.1:<port>, a genuinely different origin from
- *  script.google.com, same as tests/playwright/static-checkin.spec.js. */
-function startStaticServer() {
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const urlPath = req.url.split('?')[0];
-      const file = path.join(STATIC_DIR, urlPath === '/' ? '/index.html' : urlPath);
-      fs.readFile(file, (err, data) => {
-        if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(data);
-      });
-    });
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
 }
 
 async function dismissGasBanner(page) {
@@ -305,7 +287,7 @@ async function run() {
   let server = null;
   let staticOrigin;
   if (useLocalStatic) {
-    server = await startStaticServer();
+    server = await startStaticServer_();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
     console.log(`Static surface served from local server ${staticOrigin} (SIT backend ${gasExecUrl})`);
   } else {

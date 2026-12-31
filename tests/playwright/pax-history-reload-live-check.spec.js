@@ -21,7 +21,7 @@
  *  - A live dashboard read for a real, currently-checked-in PAX, taken immediately after the
  *    reload (so it is reading the rebuilt go30hist entry, not a cold-start fallback), still
  *    satisfies the shape invariants AC1/AC2/AC5/AC6 describe: rollingAverage stays exactly
- *    dayValues.length long, priorMonthDayValues stays capped at 13, and both streak figures stay
+ *    dayValues.length long, priorMonthDayValues (the viewer's own) stays capped at 31, and both streak figures stay
  *    <= 30 — the same invariants test_dashboard_webapp.js's "history-window/streak-cap"
  *    assertions prove for a synthetic 62-day window, now proven for whatever the roster's real
  *    stored window is.
@@ -101,7 +101,7 @@ test.describe('PaxCache history reload live check (F3Go30-uz9e.3)', () => {
     // never longer.
     expect(dash.rollingAverage.length).toBeLessThanOrEqual(dash.dayValues.length); // AC5
     expect(Array.isArray(dash.priorMonthDayValues)).toBe(true);
-    expect(dash.priorMonthDayValues.length).toBeLessThanOrEqual(13); // AC6
+    expect(dash.priorMonthDayValues.length).toBeLessThanOrEqual(31); // AC6, viewer row: 31 since F3Go30-koqf.2
     expect(dash.streak).toBeLessThanOrEqual(30); // AC2
     expect(dash.maxStreak30).toBeLessThanOrEqual(30); // AC1
     expect(dash.streak).toBeGreaterThanOrEqual(0);

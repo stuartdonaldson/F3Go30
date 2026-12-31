@@ -44,12 +44,10 @@
 const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
-const http = require('http');
 const crypto = require('crypto');
-const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_ } = require('./live-check-helpers.js');
+const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
-const STATIC_DIR = path.join(ROOT, 'static-pages', 'src');
 const DEMO_PAX = { f3Name: 'NoSadClown', email: 'nosadclown@example.com' };
 
 // Every wait below that is gated on a LIVE GAS round trip having landed uses this. It is a
@@ -83,24 +81,6 @@ function isoDate(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
-/** Minimal static file server — origin is http://127.0.0.1:<port>, unrelated to any GAS host.
- * `dir` defaults to the unbuilt source; the F3Go30-833s.18 block below passes the BUILT output
- * instead, since a version-stamped build is exactly what it needs to exercise. */
-function startStaticServer(dir) {
-  const rootDir = dir || STATIC_DIR;
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const file = path.join(rootDir, req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0]);
-      fs.readFile(file, (err, data) => {
-        if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(data);
-      });
-    });
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
-}
-
 test.describe('Static check-in front end (client, live SIT)', () => {
   let checkinUrl;
   let staticOrigin;
@@ -123,7 +103,7 @@ test.describe('Static check-in front end (client, live SIT)', () => {
     expect(json.identityToken).toBe(sessionGuid);
     expect(json.config).toBeTruthy(); // F3Go30-5nfj.2 follow-up: site config now rides the identify response
 
-    server = await startStaticServer();
+    server = await startStaticServer_();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
     todayIso = isoDate(new Date());
   });
@@ -450,7 +430,7 @@ test.describe('Static check-in front end: localStorage snapshot instant paint (F
     sessionGuid = crypto.randomUUID();
     await ensureFixturePaxIdentified_(request, checkinUrl, DEMO_PAX, sessionGuid);
 
-    server = await startStaticServer();
+    server = await startStaticServer_();
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
     todayIso = isoDate(new Date());
   });
@@ -669,7 +649,7 @@ test.describe('Stale installed client: update banner + version footer (F3Go30-83
     sessionGuid = crypto.randomUUID();
     await ensureFixturePaxIdentified_(request, checkinUrl, DEMO_PAX, sessionGuid);
 
-    server = await startStaticServer(BUILT_DIR);
+    server = await startStaticServer_(BUILT_DIR);
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
   });
 
@@ -790,7 +770,7 @@ test.describe('Real CSP under the live SIT policy (F3Go30-ah3v)', () => {
     sessionGuid = crypto.randomUUID();
     await ensureFixturePaxIdentified_(request, checkinApiUrl, DEMO_PAX, sessionGuid);
 
-    server = await startStaticServer(BUILT_DIR);
+    server = await startStaticServer_(BUILT_DIR);
     staticOrigin = `http://127.0.0.1:${server.address().port}`;
   });
 

@@ -20,6 +20,8 @@
      stamping) by local dev and the Playwright live-check specs, and a placeholder CSP value
      would break every inline script there with no compensating benefit. -->
 <!-- CSP_META_INSERT_POINT -->
+<link rel="stylesheet" href="celebrations.css">
+<script defer src="celebrations.js"></script>
 <style>
   * { box-sizing: border-box; }
   :root {
@@ -2846,6 +2848,13 @@
     signupReminderArmed_ = true;
     renderSignupReminder_();
   }
+  /** F3Go30-koqf.2: arms once the celebration is over, so the popup does not cover it. A failed
+   * celebration, or one still unsettled after the time limit, arms it anyway. */
+  var SIGNUP_REMINDER_CELEBRATION_MAX_MS_ = 8000;
+  function armSignupReminderAfter_(celebration) {
+    var limit = new Promise(function(done) { setTimeout(done, SIGNUP_REMINDER_CELEBRATION_MAX_MS_); });
+    Promise.race([celebration, limit]).then(armSignupReminder_, armSignupReminder_);
+  }
   function renderSignupReminder_() {
     var reminder = signupReminderPending_;
     if (reminder && signupReminderArmed_ && !signupReminderSnoozed_(reminder.monthLabel)) {
@@ -3034,6 +3043,7 @@
     SITE_Q_NAME = cfg.siteQName;
     SITE_Q_EMAIL = cfg.siteQEmail;
     NAME_SPACE = cfg.nameSpace;
+    state.celebrationsOn = cfg.celebrations === true; // F3Go30-koqf.2, Config `Celebrations`
     BONUS_TYPE_CODES_ = cfg.bonusTypeCodes || [];
     BONUS_TYPE_CODE_BY_KEY_ = {};
     BONUS_TYPE_CODES_.forEach(function(code) { BONUS_TYPE_CODE_BY_KEY_[code.key] = code; });
@@ -3667,6 +3677,8 @@
     hideApiError_();
     setButtonLoading_(btn, true, 'Saving…');
     var status = valueToStatus_(value);
+    // F3Go30-koqf.2: before the board is patched. Celebration code must never block a check-in.
+    try { window.Celebrations.before(dateIso, value, btn); } catch (e) {}
     applyOwnDayWrite_(dateIso, value);
     state.locallyWrittenIso[dateIso] = status;
     // F3Go30-2hr6: the intent is persisted BEFORE the request exists, under the clientRequestId the
@@ -3753,7 +3765,9 @@
     state.lastEditedDayIso = dateIso;
     patchCheckinSnapshot_(SAVED_IDENTITY_TOKEN, dateIso, status); // F3Go30-a747 — survive the next cold launch
     onLanded(status);
-    armSignupReminder_(); // F3Go30-qy0m — a landed check-in is when the sign-up reminder may appear
+    var celebration;
+    try { celebration = window.Celebrations.after(dateIso, status); } catch (e) {} // F3Go30-koqf.2
+    armSignupReminderAfter_(celebration); // F3Go30-qy0m — a landed check-in is when the sign-up reminder may appear
   }
 
   function submitCheckin_(btn, day, value) {

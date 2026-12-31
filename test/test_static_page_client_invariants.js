@@ -746,7 +746,7 @@ function makeBannerHarness_(fromGas, opts) {
 (function testSignupReminderArmHooksAreWiredIntoCheckInAndDashboard() {
   var src = readStaticPage_();
   assert.match(src, /function showStep\(name\) \{[\s\S]*?if \(name === 'dashboard'\) armSignupReminder_\(\);/, "showStep('dashboard') must arm the reminder");
-  assert.match(src, /function ackCheckinWrite_\([^)]*\) \{[\s\S]*?armSignupReminder_\(\);/, 'a landed check-in write must arm the reminder');
+  assert.match(src, /function ackCheckinWrite_\([^)]*\) \{[\s\S]*?armSignupReminderAfter_\(celebration\);/, 'a landed check-in write must arm the reminder');
 })();
 
 (function testSignupReminderLaterSuppressesForTheRestOfTodayOnly() {

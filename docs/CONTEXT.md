@@ -54,6 +54,7 @@ month's tracker in minutes without manual sheet or trigger configuration in the 
 
 ## Core Capabilities
 
+- Celebrate or encourage a PAX at check-in with a short animation, switched on and off site-wide (`docs/celebrations.md`, ADR-025)
 - Copy the active tracker spreadsheet to a new named spreadsheet in the same Drive folder
 - Initialize all sheets in a new tracker for the target month and start date
 - Shorten tracker URLs via TinyURL (or Bitly) and surface them in a notification sidebar
