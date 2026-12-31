@@ -475,48 +475,12 @@ function adminListTriggers_(payload, e) {
   return jsonOutput_({ ok: true, count: allTriggers.length, triggers: allTriggers });
 }
 
-function adminDeleteOrphanedTriggers_(payload, e) {
-  // Removes only per-tracker installable triggers (edit, plus retired form-submit — every type
-  // that's registered per-Tracker-spreadsheet, F3Go30-440b.4) whose source spreadsheet is
-  // trashed or gone — the leak cleanupTracker used to leave behind before it started
-  // clearing per-tracker triggers. Never touches other trigger types (e.g. the monthly
-  // auto-generate trigger) regardless of source state. The handler list is
-  // TrackerTriggerLifecycle.js's TTL_PER_TRACKER_HANDLERS_ — one list, not a local copy.
-  var formHandlers = TTL_PER_TRACKER_HANDLERS_;
-  var removed = [];
-  ScriptApp.getProjectTriggers().forEach(function(trigger) {
-    if (formHandlers.indexOf(trigger.getHandlerFunction()) === -1) return;
-    var sourceId = trigger.getTriggerSourceId();
-    var orphaned = false;
-    if (!sourceId) {
-      orphaned = true;
-    } else {
-      try {
-        orphaned = DriveApp.getFileById(sourceId).isTrashed();
-      } catch (e) {
-        orphaned = true; // file gone entirely
-      }
-    }
-    if (orphaned) {
-      removed.push({ handlerFunction: trigger.getHandlerFunction(), sourceId: sourceId || null });
-      ScriptApp.deleteTrigger(trigger);
-    }
-  });
-  GasLogger.log('handleAdminPost_.deleteOrphanedTriggers', { removedCount: removed.length });
-  return jsonOutput_({ ok: true, removedCount: removed.length, removed: removed });
-}
-
 function adminSyncTrackerTriggers_(payload, e) {
-  // F3Go30-440b.5: combined backfill (register the edit trigger on any active TrackerDB row
-  // missing one) + cleanup (clear both per-tracker trigger types for any row whose
-  // spreadsheet is trashed, has aged out past the previous month, or isn't yet within the
-  // next-month window) sweep — see TrackerTriggerLifecycle.js's docstring and
-  // docs/staging/tracker-edit-cache-invalidation.md "Trigger lifecycle". Callable on-demand
-  // here, and also invoked automatically on every deploy (manage-deployments.js) and nightly
-  // from markEmptyCellsAsMinusOne_ (markMinusOne.js) — see those call sites.
-  var syncSpreadsheet = resolveTemplateSpreadsheet_(e, payload);
+  // Makes the per-tracker triggers match the desired set — see TrackerTriggerLifecycle.js. Also
+  // runs on every deploy, nightly, and on tracker creation and namespace copy/teardown. Always the
+  // bound spreadsheet: `ns` is ignored, since a namespace-scoped run would delete the real triggers.
   var syncContextDate = payload.contextDate ? new Date(payload.contextDate) : new Date();
-  var syncResult = syncTrackerTriggers_(syncSpreadsheet, syncContextDate);
+  var syncResult = syncTrackerTriggers_(SpreadsheetApp.getActiveSpreadsheet(), syncContextDate);
   return jsonOutput_(syncResult);
 }
 
@@ -819,7 +783,7 @@ function adminCopyTemplate_(payload, e) {
   // folder, rebuilds that copy's TrackerDB/PaxDB from only the copied trackers, and
   // registers it as a NamespaceDB row in the active (destination) deployment, typically
   // SIT — see CopyTemplate.js file header and ADR-014 D6. Deliberately does not touch
-  // triggers/forms/short links or deploy anything.
+  // forms/short links or deploy anything (edit triggers: the sync, after registration).
   if (!payload.folderName) {
     return jsonOutput_({ ok: false, error: 'folderName is required' });
   }
@@ -930,7 +894,6 @@ var ADMIN_ACTIONS_ = {
   createTrackerForMonth: { handler: adminCreateTrackerForMonth_, readOnly: false },
   cleanupTracker: { handler: adminCleanupTracker_, readOnly: false },
   listTriggers: { handler: adminListTriggers_, readOnly: true },
-  deleteOrphanedTriggers: { handler: adminDeleteOrphanedTriggers_, readOnly: false },
   syncTrackerTriggers: { handler: adminSyncTrackerTriggers_, readOnly: false },
   invalidateAllCache: { handler: adminInvalidateAllCache_, readOnly: false },
   setWebappUrl: { handler: adminSetWebappUrl_, readOnly: false },

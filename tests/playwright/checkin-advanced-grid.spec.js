@@ -30,7 +30,7 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_ } = require('./live-check-helpers.js');
+const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_, waitForCheckinsSaved_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
 
@@ -242,12 +242,14 @@ test.describe('Advanced calendar grid (client, live SIT)', () => {
       const probeStatus = originalStatus === 'missed' ? 'done' : 'missed';
       await app.locator(probeBtn).click();
       await expect(app.locator(probeBtn)).toHaveClass(/current/);
+      await waitForCheckinsSaved_(app);
       expect(lastPayload).toMatchObject({ f3Name: DEMO_PAX.f3Name, day: futureIso, value: probeValue });
       await expect(app.locator(`.cal-cell[data-date="${futureIso}"]`)).toHaveClass(new RegExp('st-' + probeStatus));
 
       // restore the cell's original value so re-running the suite leaves no residue
       const restoreBtn = { done: '#selYesBtn', missed: '#selNoBtn', pending: '#selNoneBtn', absent: '#selFailBtn' }[originalStatus];
       await app.locator(restoreBtn).click();
+      await waitForCheckinsSaved_(app);
       expect(lastPayload).toMatchObject({ day: futureIso, value: originalValue });
       await expect(app.locator(`.cal-cell[data-date="${futureIso}"]`)).toHaveClass(new RegExp('st-' + originalStatus));
 
@@ -324,6 +326,7 @@ test.describe('Advanced calendar grid (client, live SIT)', () => {
       await app.locator(restoreBtn).click();
       await expect(app.locator(`.cal-cell[data-date="${pastIso}"]`)).toHaveClass(new RegExp('st-' + originalStatus));
       await expect(app.locator(`.cal-cell[data-date="${pastIso}"] .x-mark`)).toHaveCount(0);
+      await waitForCheckinsSaved_(app); // or closing the page drops the queued restore
     });
   });
 });

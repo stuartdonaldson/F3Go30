@@ -164,6 +164,7 @@ async function page(state, extra) {
   const save = async (value, status) => {
     window.Celebrations.before('2026-09-15', value, { offsetParent: {} });
     state.locallyWrittenIso['2026-09-15'] = status;
+    window.Celebrations.tap('2026-09-15', status);
     await window.Celebrations.after('2026-09-15', status);
   };
   return { api: window.Celebrations, save, $ };
@@ -194,7 +195,7 @@ test('a day changed in the calendar during the save gets no line', async () => {
   assert.equal(p.$('checkinStatusNote').innerHTML, '');
 });
 
-test('a milestone reaches the renderer once per session, and replaces the daily animation', async () => {
+test('a milestone reaches the renderer once per session, after the daily animation', async () => {
   const dayDates = [10, 11, 12, 13, 14, 15].map((d) => '2026-09-' + d);
   const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates, dayValues: ['', 1, 1, 1, 1, ''] } };
   const state = stateFor({ board });
@@ -203,24 +204,39 @@ test('a milestone reaches the renderer once per session, and replaces the daily 
   p.api.setMilestoneRenderer((result) => { seen.push(result.milestones.map((m) => m.id).join()); return true; });
   await p.save(1, 'done');
   assert.deepEqual(seen, ['streak:5:2026-09-11']);
-  assert.equal(p.$('todayStatusNote').innerHTML, '');
+  assert.match(p.$('todayStatusNote').innerHTML, /cel-still/, 'the daily moment already played at the tap');
   state.todayStatus = 'pending';
   state.locallyWrittenIso = {};
   await p.save(1, 'done');
   assert.equal(seen.length, 1);
 });
 
-test('a saved miss still plays when its dashboard load drops the write overlay', async () => {
-  const state = stateFor();
-  const p = await page(state, {
-    loadDashboard_: () => {
-      state.board['2026-09'] = { monthKey: '2026-09', priorMonthDayValues: [1], dayDates: ['2026-09-15'], dayValues: [0] };
-      delete state.locallyWrittenIso['2026-09-15'];
-      return Promise.resolve();
-    },
-  });
-  await p.save(0, 'missed');
+test('the daily animation plays at the tap; the milestone waits for the server', async () => {
+  const dayDates = [10, 11, 12, 13, 14, 15].map((d) => '2026-09-' + d);
+  const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates, dayValues: ['', 1, 1, 1, 1, 1] } };
+  const state = stateFor({ board });
+  const p = await page(state);
+  const seen = [];
+  p.api.setMilestoneRenderer(() => { seen.push(1); return true; });
+  board['2026-09'].dayValues[5] = '';
+  p.api.before('2026-09-15', 1, { offsetParent: {} });
+  board['2026-09'].dayValues[5] = 1;
+  state.locallyWrittenIso['2026-09-15'] = 'done';
+  p.api.tap('2026-09-15', 'done');
   assert.match(p.$('todayStatusNote').innerHTML, /cel-still/);
+  assert.equal(seen.length, 0, 'nothing confirmed yet');
+  await p.api.after('2026-09-15', 'done');
+  assert.equal(seen.length, 1);
+});
+
+test('a failed save earns no milestone', async () => {
+  const p = await page(stateFor());
+  let called = 0;
+  p.api.setMilestoneRenderer(() => { called++; });
+  p.api.before('2026-09-15', 1, { offsetParent: {} });
+  p.api.failed('2026-09-15');
+  await p.api.after('2026-09-15', 'done');
+  assert.equal(called, 0);
 });
 
 // ── what index.html does with after(): the sign-up reminder waits, but is never lost ──
@@ -258,19 +274,39 @@ test('the sign-up reminder waits for the celebration, and arms when it fails or 
   assert.equal(hung.armed, 1);
 });
 
-test('after() resolves only once the animation has run', async () => {
-  const anim = () => ({ cancel() {} });
-  const statusEl = { classList: { remove() {} }, animate: anim };
-  const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates: ['2026-09-14'], dayValues: [0] } };
+// ── with motion on: just enough DOM for the button-level pieces ──
+const anim = () => ({ cancel() {} });
+async function motionPage(state) {
+  const marks = []; // one entry per checkmark put on the screen
+  const node = () => ({
+    style: {}, animate: anim, classList: { remove() {} }, firstChild: null,
+    set innerHTML(h) { this.html = h; this.firstChild = node(); this.firstChild.html = h; },
+    appendChild(c) { if (/cel-check/.test(c.html)) marks.push(c); }, setAttribute() {}, remove() {},
+  });
+  const statusEl = node();
+  const p = await page(state, {
+    $: () => statusEl, window: { matchMedia: () => ({ matches: false }) },
+    document: { querySelector: () => null, createElement: node },
+  });
+  const btn = { offsetParent: {}, offsetLeft: 0, offsetWidth: 100, offsetTop: 0, offsetHeight: 40, parentNode: node(), animate: anim };
+  return Object.assign(p, { statusEl, btn, marks });
+}
+
+test('after() resolves only once the animation has run; a second miss pops the checkmark on re-press too', async () => {
+  const board = { '2026-09': { monthKey: '2026-09', priorMonthDayValues: [], dayDates: ['2026-09-14', '2026-09-15'], dayValues: [0, ''] } };
   const state = stateFor({ board });
-  const p = await page(state, { $: () => statusEl, window: { matchMedia: () => ({ matches: false }) } });
-  p.api.before('2026-09-15', 0, { offsetParent: {}, animate: anim }); // second miss: the calm line, 500 ms
-  state.locallyWrittenIso['2026-09-15'] = 'missed';
-  let over = false;
-  const done = p.api.after('2026-09-15', 'missed').then(() => { over = true; });
-  await tick(100);
-  assert.equal(statusEl.textContent.length > 0, true, 'the line is up');
-  assert.equal(over, false);
-  await done;
-  assert.equal(over, true);
+  const p = await motionPage(state);
+  for (const press of [1, 2]) {
+    p.api.before('2026-09-15', 0, p.btn);
+    board['2026-09'].dayValues[1] = 0;
+    state.locallyWrittenIso['2026-09-15'] = 'missed';
+    let over = false;
+    p.api.tap('2026-09-15', 'missed');
+    const done = p.api.after('2026-09-15', 'missed').then(() => { over = true; });
+    assert.equal(p.marks.length, press);
+    await tick(800);
+    assert.match(p.statusEl.textContent, /Tomorrow is open/);
+    assert.equal(over, false, 'callers wait for the checkmark, not only the soft press');
+    await done;
+  }
 });

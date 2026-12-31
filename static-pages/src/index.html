@@ -188,6 +188,11 @@
   .checkin-status { font-size: 15px; color: var(--text-faint); margin: -2px 0 8px; }
   .checkin-status.status-warn { color: var(--warn-fg); font-weight: bold; }
   .checkin-status.status-late { color: var(--danger); font-weight: bold; }
+  /* F3Go30-4zjj: a tap the server has not confirmed yet. Pseudo-elements, so the mark survives the
+     note's text being rewritten (status copy, celebration line). */
+  .checkin-status.save-pending::after { content: ' \27F3  not saved yet'; white-space: pre; font-size: 12px; font-weight: normal; color: var(--text-muted); }
+  .cal-cell.save-pending::before { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .6; }
+  .resend-notice { white-space: pre-line; cursor: pointer; }
   .checkin-section-label { font-size: 14px; font-weight: bold; letter-spacing: .16em; color: var(--brand); margin: 18px 0 8px; text-transform: uppercase; }
   .goals-reminder { background: var(--soft-bg); border: 1px solid var(--soft-border); border-radius: 8px; padding: 10px 12px; margin-bottom: 4px; }
   .goals-reminder-edit-row { display: flex; justify-content: flex-end; margin-bottom: 4px; }
@@ -516,6 +521,8 @@
        failure. Deliberately NOT apiErrorBanner: calm, no Site-Q link, no reload button, and neither
        element's show/hide logic touches the other. -->
   <div id="writeConfirmNotice" class="write-confirm-notice hidden" role="status">Still saving… confirming with the server.</div>
+  <!-- F3Go30-4zjj: what happened to a check-in that had not saved when the page was last used. Tap to dismiss. -->
+  <div id="resendNotice" class="write-confirm-notice resend-notice hidden" role="status"></div>
 
   <!-- F3Go30-ubwl.3: shown on arrival from a GAS redirect (?from=gas — F3Go30-ubwl §Marker
        param, script/Utilities.js buildStaticRedirectUrl_). Page-level, above .wrap, so it never
@@ -2369,6 +2376,7 @@
       stopReconnectPoll_();
       hideApiError_();
       repaintCurrentView_();
+      resendPendingCheckins_(); // F3Go30-4zjj
     }, function() {
       captureClientTelemetry_('reconnectPoll', 'identify', { attempt: pollState.attempts, elapsedMs: elapsedMs, outcome: 'failed' });
       if (reconnectPollState_ !== pollState) return; // stopped meanwhile (banner cleared another way)
@@ -2508,6 +2516,7 @@
     // F3Go30-os03 D5: an ACKED entry stops outranking the server once a read issued after the ack
     // lands (writeGenByIso_ below carries the generation comparison) — see reconcileWithLocalWrites_.
     locallyWrittenIso: {},
+    unsavedByIso_: {}, // dateIso -> {id of the latest tap, confirmed status} (F3Go30-4zjj)
     // F3Go30-os03 D5: dateIso -> the requestGen_ value at the moment this date's write last acked.
     // Compared against a read's own issuedGen in reconcileWithLocalWrites_ to tell "this response
     // predates the write" (keep the overlay) from "this response already reflects it" (drop it).
@@ -3214,14 +3223,13 @@
       state.pendingSelfWrites = {};
       state.locallyWrittenIso = {};
       state.writeGenByIso_ = {};
+      state.unsavedByIso_ = {};
+      hideResendNotice_();
     }
     updateHeaderIdentity_(res.f3Name, res.team, res.monthLabel);
     $('checkinHeading').textContent = (res.firstUse ? 'Welcome, ' : 'Welcome back, ') + res.f3Name + '!';
     $('checkinSub').textContent = res.monthLabel + ' — How did you do on your commitment for today?';
     renderGoalsReminder_(res.goals);
-    renderCheckinStatus_('today', res.todayStatus);
-    $('yesterdayBlock').classList.toggle('hidden', !res.yesterdayAvailable);
-    if (res.yesterdayAvailable) renderCheckinStatus_('yesterday', res.yesterdayStatus);
 
     // F3Go30-os03 D1/D3: identify's own monthGrid is this PAX's day facts for ITS OWN month —
     // always merge them into that month's board slot (never gated on preserveView: this is fresh
@@ -3230,7 +3238,7 @@
     // board — never a direct assignment from res.monthGrid, which is what made state.monthGrid a
     // mutable alias into a cache entry (the P1 bug this issue fixes).
     var identifyMonthGrid = res.monthGrid || [];
-    var todayD = new Date();
+    var todayD = contextToday_(); // F3Go30-4zjj: a tap sends this date, so it follows ?contextDate=
     var identifyMonthKey = (identifyMonthGrid[0] && identifyMonthGrid[0].dateIso.slice(0, 7)) || monthKeyOf_(todayD);
     patchBoardDayFacts_(identifyMonthKey, identifyMonthGrid);
     state.todayStatus = res.todayStatus;
@@ -3238,6 +3246,7 @@
     state.yesterdayAvailable = !!res.yesterdayAvailable;
     state.todayIso = isoDate_(todayD);
     state.yesterdayIso = isoDate_(dayBefore_(todayD));
+    rollCheckinDays_(true); // status from the grid: the server's day may not be this phone's
     // Month-to-month navigation (F3Go30-k5fn.2): always take the freshest available/registered
     // lists from the server, but only reset which month the calendar is parked on on a genuine
     // fresh identify — not on a preserveView reconciliation, which must not yank a PAX back to
@@ -3276,6 +3285,8 @@
     $('nextMonthNote').classList.toggle('hidden', res.nextMonthRegistered !== false);
     $('bookmarkHereNote').classList.toggle('hidden', !res.firstUse);
     state.checkinReady = true;
+    paintPendingMarks_();
+    resendPendingCheckins_(); // F3Go30-4zjj
     if (!opts.preserveView) {
       showStep('checkin');
       prefetchDashboard_();
@@ -3663,85 +3674,197 @@
     });
   }
 
+  // ── Unsent check-ins (F3Go30-4zjj) ─────────────────────────────────────────
+  // Every tap is stored on the phone before it is sent and removed once the server confirms it, so
+  // a check-in lost to the app closing or the network dropping is found and resent next time.
+  var PENDING_CHECKIN_MAX_AGE_MS_ = 72 * 60 * 60 * 1000;
+
+  function pendingStoreKey_() {
+    return 'go30PendingCheckins:v1:' + hashString_(WEBAPP_URL);
+  }
+  function pendingOwner_() {
+    return (typeof NS_ !== 'undefined' ? NS_ : '') + '|' + String(state.f3Name || '').trim().toLowerCase();
+  }
+  function pendingKeyFor_(dateIso) {
+    return pendingOwner_() + '|' + dateIso;
+  }
+  function loadPendingCheckins_() {
+    var hit = readLocal_(pendingStoreKey_()); return (hit && hit.value) || {};
+  }
+  function savePendingCheckins_(all) {
+    writeLocal_(pendingStoreKey_(), all);
+  }
+
+  /** `known` collects every value the server may legitimately hold for this day if only this phone
+   * has written it: what was confirmed before the tap, plus each unconfirmed value sent since. */
+  function rememberPendingCheckin_(dateIso, id, value, confirmed) {
+    var all = loadPendingCheckins_(), key = pendingKeyFor_(dateIso), earlier = all[key];
+    var known = earlier ? earlier.known.concat(earlier.status) : [];
+    if (confirmed) known.push(confirmed);
+    all[key] = { owner: pendingOwner_(), dateIso: dateIso, id: id, value: value, status: valueToStatus_(value),
+      known: known.filter(function(v, i) { return known.indexOf(v) === i; }), at: Date.now() };
+    savePendingCheckins_(all);
+  }
+
+  /** Removes the entry only while it still belongs to request `id` — a newer tap keeps its own. */
+  function forgetPendingCheckin_(key, id) {
+    var all = loadPendingCheckins_();
+    if (!all[key] || all[key].id !== id) return;
+    delete all[key];
+    savePendingCheckins_(all);
+  }
+
+  function unsavedDays_() {
+    return state.unsavedByIso_ || (state.unsavedByIso_ = {});
+  }
+  function isLatestTap_(tap) {
+    var u = unsavedDays_()[tap.dateIso]; return !!u && u.id === tap.id;
+  }
+
+  function monthDataStatus_(dateIso) {
+    var entry = boardMonthGrid_(monthKeyOf_(parseIsoDate_(dateIso))).filter(function(e) { return e.dateIso === dateIso; })[0];
+    return entry ? entry.status : undefined;
+  }
+
+  /** Puts Today/Yesterday on this phone's current day and paints them: a page left open past
+   * midnight, or a phone in another zone from the server, otherwise holds the server's day. Each
+   * status is this page's own tap, else the loaded month's, else what was held for that date,
+   * else blank. Without `repaint` nothing happens unless something changed. */
+  function rollCheckinDays_(repaint) {
+    if (!state.todayIso) return;
+    var todayD = contextToday_();
+    var todayIso = isoDate_(todayD), yesterdayIso = isoDate_(dayBefore_(todayD));
+    var held = {};
+    held[state.yesterdayIso] = state.yesterdayStatus;
+    held[state.todayIso] = state.todayStatus;
+    function statusFor(iso) { return (state.locallyWrittenIso || {})[iso] || monthDataStatus_(iso) || held[iso]; }
+    var rolled = todayIso !== state.todayIso;
+    var today = statusFor(todayIso) || 'pending', yesterday = statusFor(yesterdayIso);
+    if (rolled && yesterday) state.yesterdayAvailable = true;
+    yesterday = yesterday || 'pending';
+    if (!repaint && !rolled && today === state.todayStatus && yesterday === state.yesterdayStatus) return;
+    state.todayIso = todayIso;
+    state.yesterdayIso = yesterdayIso;
+    state.todayStatus = today;
+    state.yesterdayStatus = yesterday;
+    renderCheckinStatus_('today', today);
+    $('yesterdayBlock').classList.toggle('hidden', !state.yesterdayAvailable);
+    if (state.yesterdayAvailable) renderCheckinStatus_('yesterday', yesterday);
+    paintPendingMarks_();
+  }
+
+  /** The status the screen held for this day before the tap being made. */
+  function shownStatusFor_(dateIso) {
+    if (dateIso === state.todayIso) return state.todayStatus;
+    if (dateIso === state.yesterdayIso) return state.yesterdayStatus;
+    return monthDataStatus_(dateIso);
+  }
+
+  function paintPendingMarks_() {
+    var unsaved = unsavedDays_();
+    [['todayStatusNote', state.todayIso], ['yesterdayStatusNote', state.yesterdayIso], ['checkinStatusNote', state.selectedDateIso]]
+      .forEach(function(p) { $(p[0]).classList.toggle('save-pending', !!unsaved[p[1]]); });
+    var cells = $('calGrid').querySelectorAll('.cal-cell[data-date]');
+    for (var i = 0; i < cells.length; i++) cells[i].classList.toggle('save-pending', !!unsaved[cells[i].dataset.date]);
+  }
+
+  /** Paints one day's status everywhere it shows: Today/Yesterday, calendar cell, selection panel. */
+  function paintCheckinDay_(dateIso, status) {
+    state.monthGrid = boardMonthGrid_(state.calMonthKey);
+    if (dateIso === state.todayIso) { state.todayStatus = status; renderCheckinStatus_('today', status); }
+    else if (dateIso === state.yesterdayIso) { state.yesterdayStatus = status; renderCheckinStatus_('yesterday', status); }
+    updateCalCellStatus_(dateIso, status);
+    // F3Go30-jsrf: only while that day is still the selected one — never clobber a newer selection.
+    if (state.selectedDateIso === dateIso) renderSelectionPanel_(dateIso);
+    paintPendingMarks_();
+  }
+
   /**
    * F3Go30-5c2a.6: the ONE check-in write sequence, shared by the Today/Yesterday buttons
-   * (submitCheckin_) and the calendar's selection panel (submitSelectionCheckin_). Owns:
-   * hideApiError_ -> loading state -> optimistic write-through -> callApi('checkin') ->
-   * ackCheckinWrite_ + onLanded on success / revert + showApiError_ on failure -> loading state off.
-   * opts = { btn, dayArg, dateIso, value, onLanded }. dayArg is the payload's `day` field
-   * ('today' / 'yesterday' for the buttons, the ISO date for the calendar); dateIso is the resolved
-   * date used for every local-state key. Only the render work (onLanded) differs per call site.
+   * (submitCheckin_), the calendar's selection panel (submitSelectionCheckin_) and the resend of a
+   * stored check-in. Optimistic (F3Go30-4zjj): the new status is painted and the daily animation
+   * played at the tap; confirmation only clears the pending mark, failure restores the last
+   * confirmed value. A reply for a superseded tap paints nothing.
+   * opts = { btn, dateIso, value, replay, onSaved, onFailed }. dateIso is the day the screen showed
+   * at the tap: it keys all local state AND is the payload's `day` field. Never send 'today' /
+   * 'yesterday' — the server resolves those when the request arrives, which after a wait in the
+   * queue can be past midnight. replay = { id, confirmed } marks a resend: the stored entry and
+   * its age are left as they are, and nothing is animated.
    */
   function submitCheckinWrite_(opts) {
-    var btn = opts.btn, dateIso = opts.dateIso, value = opts.value;
+    var dateIso = opts.dateIso, value = opts.value, replay = opts.replay;
     hideApiError_();
-    setButtonLoading_(btn, true, 'Saving…');
     var status = valueToStatus_(value);
-    // F3Go30-koqf.2: before the board is patched. Celebration code must never block a check-in.
-    try { window.Celebrations.before(dateIso, value, btn); } catch (e) {}
-    applyOwnDayWrite_(dateIso, value);
-    state.locallyWrittenIso[dateIso] = status;
     // F3Go30-2hr6: the intent is persisted BEFORE the request exists, under the clientRequestId the
     // request will carry (callApi honours a caller-minted id). A 'checkinWrite' record with no
     // server row for its clientRequestId is a write that never arrived — including one superseded
     // in the coalescing queue, or lost to the app closing before any error could be captured.
-    var writeRequestId = makeClientTelemetryId_();
-    captureClientTelemetry_('tap', 'checkinWrite', { clientRequestId: writeRequestId, day: opts.dayArg, value: value });
-    callApi('checkin', { f3Name: state.f3Name, email: state.email, day: opts.dayArg, value: value, resolvedContext: state.resolvedContext, clientRequestId: writeRequestId })
+    var writeRequestId = replay ? replay.id : makeClientTelemetryId_();
+    var unsaved = unsavedDays_();
+    var confirmed = unsaved[dateIso] ? unsaved[dateIso].confirmed : replay ? replay.confirmed : shownStatusFor_(dateIso);
+    var tap = { id: writeRequestId, dateIso: dateIso, status: status, key: pendingKeyFor_(dateIso), onSaved: opts.onSaved, onFailed: opts.onFailed };
+    // F3Go30-koqf.2: before the board is patched. Celebration code must never block a check-in.
+    if (!replay) {
+      try { window.Celebrations.before(dateIso, value, opts.btn); } catch (e) {}
+      rememberPendingCheckin_(dateIso, writeRequestId, value, confirmed);
+    }
+    unsaved[dateIso] = { id: writeRequestId, confirmed: confirmed };
+    delete state.writeGenByIso_[dateIso]; // an earlier ack must not release this write's overlay
+    applyOwnDayWrite_(dateIso, value);
+    state.locallyWrittenIso[dateIso] = status;
+    state.lastEditedDayIso = dateIso;
+    paintCheckinDay_(dateIso, status);
+    if (!replay) { try { window.Celebrations.tap(dateIso, status); } catch (e) {} }
+    captureClientTelemetry_('tap', 'checkinWrite', { clientRequestId: writeRequestId, day: dateIso, value: value });
+    callApi('checkin', { f3Name: state.f3Name, email: state.email, day: dateIso, value: value, resolvedContext: state.resolvedContext, clientRequestId: writeRequestId })
       .then(function() {
-        ackCheckinWrite_(dateIso, status, opts.onLanded);
+        ackCheckinWrite_(tap);
       }, function(err) {
         // F3Go30-5c2a.7: a response lost below HTTP does not mean the write did not land. Keep the
-        // optimistic value and confirm by read-back — deliberately NOT returned, so the button's
-        // finally below still runs when the POST settles. Anything the server answered falls through
-        // to the failure path unchanged.
-        if (err && err.isTransport) { confirmCheckinWrite_(dateIso, status, err, opts.onLanded); return; }
+        // optimistic value and confirm by read-back. Anything the server answered falls through to
+        // the failure path unchanged.
+        if (err && err.isTransport) { confirmCheckinWrite_(tap, err); return; }
         throw err;
       })
-      .catch(function(err) { revertOwnDayWrite_(dateIso);
-        delete state.locallyWrittenIso[dateIso];
-        showApiError_('checkin', err);
-      })
-      .finally(function() {
-        setButtonLoading_(btn, false);
-      });
+      .catch(function(err) { failCheckinWrite_(tap, err); });
   }
 
   /** The read-back probe for a check-in: is the server's month grid holding `expectedStatus` on
    * `dateIso`? Live callApi, never loadCalMonth_ (which short-circuits on the state.board cache). */
   function checkinProbe_(dateIso, expectedStatus) {
-    return {
+    var check = {
       action: 'checkin',
       probe: function() {
         return callApi('monthGrid', { f3Name: state.f3Name, email: state.email,
           monthKey: monthKeyOf_(parseIsoDate_(dateIso)), resolvedContext: state.resolvedContext });
       },
+      // `seen` keeps what the server answered for the day (undefined: it could not say).
       landed: function(res) {
-        return !!(res && res.registered) && (res.monthGrid || []).some(function(e) {
-          return e.dateIso === dateIso && e.status === expectedStatus;
-        });
+        var entry = res && res.registered && (res.monthGrid || []).filter(function(e) { return e.dateIso === dateIso; })[0];
+        check.seen = entry ? entry.status : undefined;
+        return check.seen === expectedStatus;
       }
     };
+    return check;
   }
 
   /** Confirms a transport-failed check-in (5c2a.7). Exactly one kind:'error' record per failure:
-   * 'landed' captures it here (showApiError_ never runs); 'missing'/'unknown' hand the extras to
-   * showApiError_, which captures it. `err` is the ORIGINAL error so banner copy is unchanged. */
-  function confirmCheckinWrite_(dateIso, status, err, onLanded) {
+   * 'landed' captures it here; 'missing'/'unknown' hand the extras to failCheckinWrite_, whose
+   * showApiError_ captures it. `err` is the ORIGINAL error so banner copy is unchanged. */
+  function confirmCheckinWrite_(tap, err) {
     // Superseded: a newer tap on this day owns it and runs its own confirmation.
-    if (state.locallyWrittenIso[dateIso] !== status) return;
+    if (!isLatestTap_(tap)) return;
     setWriteConfirmNotice_(true);
-    confirmWrite_(checkinProbe_(dateIso, status)).then(function(r) {
+    var check = checkinProbe_(tap.dateIso, tap.status);
+    confirmWrite_(check).then(function(r) {
       setWriteConfirmNotice_(false);
-      if (state.locallyWrittenIso[dateIso] !== status) return;
+      if (!isLatestTap_(tap)) return;
       var extra = { confirmOutcome: r.outcome, confirmAttempts: r.attempts, confirmElapsedMs: r.elapsedMs };
       if (r.outcome === 'landed') {
         captureClientError_('checkin', err, extra);
-        ackCheckinWrite_(dateIso, status, onLanded);
+        ackCheckinWrite_(tap);
       } else {
-        revertOwnDayWrite_(dateIso);
-        delete state.locallyWrittenIso[dateIso];
-        showApiError_('checkin', err, extra);
+        failCheckinWrite_(tap, err, extra, check.seen);
       }
     }).catch(function() { setWriteConfirmNotice_(false); });
   }
@@ -3753,33 +3876,124 @@
     $('writeConfirmNotice').classList.toggle('hidden', writeConfirmActive_ === 0);
   }
 
-  // The shared success bookkeeping for a landed check-in write, then the call site's own render.
-  function ackCheckinWrite_(dateIso, status, onLanded) {
-    state.writeGenByIso_[dateIso] = requestGen_; // F3Go30-os03 D5 — this write's ack position
-    // F3Go30-os03 D3/D4: state.board was already patched (applyOwnDayWrite_, before the round trip)
-    // regardless of which month the calendar is parked on — this just refreshes the CURRENTLY PAINTED
-    // grid from it (a fresh derive, never a mutated alias; see boardMonthGrid_). Replaces the former
-    // updateMonthGridEntry_, which mutated state.monthGrid directly and silently no-opped whenever the
-    // calendar was parked on a different month than dateIso's (the P1 cross-month split-brain).
-    state.monthGrid = boardMonthGrid_(state.calMonthKey);
-    state.lastEditedDayIso = dateIso;
+  // The shared bookkeeping for a confirmed check-in write. The screen already shows it.
+  function ackCheckinWrite_(tap) {
+    var dateIso = tap.dateIso, status = tap.status;
+    forgetPendingCheckin_(tap.key, tap.id);
     patchCheckinSnapshot_(SAVED_IDENTITY_TOKEN, dateIso, status); // F3Go30-a747 — survive the next cold launch
-    onLanded(status);
+    var unsaved = unsavedDays_()[dateIso];
+    if (!unsaved || unsaved.id !== tap.id) {
+      if (unsaved) unsaved.confirmed = status; // superseded: what a later failure restores
+      return;
+    }
+    delete unsavedDays_()[dateIso];
+    state.writeGenByIso_[dateIso] = requestGen_; // F3Go30-os03 D5 — this write's ack position
+    paintPendingMarks_();
     var celebration;
-    try { celebration = window.Celebrations.after(dateIso, status); } catch (e) {} // F3Go30-koqf.2
+    try { celebration = window.Celebrations.after(dateIso, status); } catch (e) {} // milestones only
     armSignupReminderAfter_(celebration); // F3Go30-qy0m — a landed check-in is when the sign-up reminder may appear
+    if (tap.onSaved) tap.onSaved();
   }
 
-  function submitCheckin_(btn, day, value) {
-    var dateIso = day === 'today' ? state.todayIso : state.yesterdayIso;
-    submitCheckinWrite_({ btn: btn, dayArg: day, dateIso: dateIso, value: value, onLanded: function(status) {
-      renderCheckinStatus_(day, status);
-      if (day === 'today') state.todayStatus = status; else state.yesterdayStatus = status;
-      if (state.advancedOpen) {
-        updateCalCellStatus_(dateIso, status);
-        if (state.selectedDateIso === dateIso) renderSelectionPanel_(dateIso);
+  /** A write the server rejected, or that could not be confirmed. Puts back the server's answer
+   * from the read-back, else the last confirmed value. A rejection is final; after a transport
+   * failure or a server_error (the server's catch-all, so it may pass) the stored entry stays, to
+   * be checked and resent later (F3Go30-4zjj). */
+  function failCheckinWrite_(tap, err, extra, serverStatus) {
+    if (!(err && (err.isTransport || err.message === 'server_error'))) forgetPendingCheckin_(tap.key, tap.id);
+    if (!isLatestTap_(tap)) { captureClientError_('checkin', err, extra); return; }
+    var dateIso = tap.dateIso, back = serverStatus || unsavedDays_()[dateIso].confirmed;
+    delete unsavedDays_()[dateIso];
+    delete state.locallyWrittenIso[dateIso];
+    try { window.Celebrations.failed(dateIso); } catch (e) {}
+    if (back) {
+      applyOwnDayWrite_(dateIso, statusToValue_(back));
+      delete state.pendingSelfWrites[dateIso]; // a month not cached yet must load the server's value
+    } else {
+      revertOwnDayWrite_(dateIso);
+    }
+    paintCheckinDay_(dateIso, back || 'pending');
+    showApiError_('checkin', err, extra);
+    if (tap.onFailed) tap.onFailed();
+  }
+
+  // ── Resend of stored check-ins (F3Go30-4zjj) ──────────────────────────────
+  var resendingCheckins_ = false;
+  var resendNotes_ = {}; // dateIso -> line shown in #resendNotice
+
+  function noteResend_(dateIso, text) {
+    resendNotes_[dateIso] = text;
+    var el = $('resendNotice');
+    el.textContent = Object.keys(resendNotes_).sort().map(function(d) { return resendNotes_[d]; }).join('\n');
+    el.classList.remove('hidden');
+  }
+
+  function hideResendNotice_() {
+    resendNotes_ = {};
+    $('resendNotice').classList.add('hidden');
+  }
+
+  /** Checks every stored check-in of this PAX against the server, one at a time, and resends what
+   * is missing. Run at launch, on resume and on reconnect. */
+  function resendPendingCheckins_() {
+    if (resendingCheckins_ || !state.f3Name) return Promise.resolve();
+    var all = loadPendingCheckins_(), owner = pendingOwner_(), unsaved = unsavedDays_();
+    var keys = Object.keys(all).filter(function(k) { return all[k].owner === owner && !unsaved[all[k].dateIso]; }).sort();
+    if (!keys.length) return Promise.resolve();
+    resendingCheckins_ = true;
+    function done() { resendingCheckins_ = false; }
+    return keys.reduce(function(chain, key) {
+      return chain.then(function() { return resendOne_(key); });
+    }, Promise.resolve()).then(done, done);
+  }
+
+  function resendOne_(key) {
+    var entry = loadPendingCheckins_()[key];
+    if (!entry || unsavedDays_()[entry.dateIso]) return Promise.resolve();
+    var dateIso = entry.dateIso;
+    var day = formatNavDate_(parseIsoDate_(dateIso));
+    var mine = '\u201c' + CAL_STATUS_LABELS_[entry.status] + '\u201d';
+    if (Date.now() - entry.at > PENDING_CHECKIN_MAX_AGE_MS_) {
+      forgetPendingCheckin_(key, entry.id);
+      noteResend_(dateIso, day + ': your ' + mine + ' never saved and is too old to resend. Please check that day.');
+      return Promise.resolve();
+    }
+    var check = checkinProbe_(dateIso, entry.status);
+    return check.probe().then(function(res) {
+      var now = loadPendingCheckins_()[key];
+      if (!now || now.id !== entry.id || unsavedDays_()[dateIso] || key !== pendingKeyFor_(dateIso)) return;
+      var landed = check.landed(res), server = check.seen;
+      if (server === undefined) return; // it could not say: keep the entry, the age limit ends it
+      // Ours to write only if the server still holds something this phone knew of. A blank may
+      // since have been marked Failed by the nightly job; that is not another device.
+      var untouched = entry.known.length
+        ? entry.known.indexOf(server) !== -1 || (server === 'absent' && entry.known.indexOf('pending') !== -1)
+        : server === 'pending';
+      if (!landed && untouched) {
+        noteResend_(dateIso, day + ': your ' + mine + ' had not saved. Sending it again\u2026');
+        submitCheckinWrite_({ dateIso: dateIso, value: entry.value,
+          replay: { id: entry.id, confirmed: server },
+          onSaved: function() { noteResend_(dateIso, day + ': your ' + mine + ' had not saved. It is saved now.'); },
+          onFailed: function() { noteResend_(dateIso, day + ': your ' + mine + ' still has not saved.'); } });
+        return;
       }
-    } });
+      forgetPendingCheckin_(key, entry.id);
+      // Saved after all, or changed elsewhere: show what the server holds.
+      applyOwnDayWrite_(dateIso, statusToValue_(server));
+      delete state.pendingSelfWrites[dateIso];
+      patchCheckinSnapshot_(SAVED_IDENTITY_TOKEN, dateIso, server);
+      paintCheckinDay_(dateIso, server);
+      if (!landed) noteResend_(dateIso, day + ' now shows \u201c' + CAL_STATUS_LABELS_[server] + '\u201d, changed since, so your unsaved ' + mine + ' was not resent.');
+    }).catch(function() { /* offline or lost reply: the entry stays for next time */ });
+  }
+
+  $('resendNotice').addEventListener('click', hideResendNotice_);
+  window.addEventListener('online', function() { resendPendingCheckins_(); });
+
+  function submitCheckin_(btn, day, value) {
+    rollCheckinDays_(); // the page may have been open since yesterday
+    var dateIso = day === 'today' ? state.todayIso : state.yesterdayIso;
+    submitCheckinWrite_({ btn: btn, dateIso: dateIso, value: value });
   }
 
   $('todayYesBtn').addEventListener('click', function() { submitCheckin_(this, 'today', 1); });
@@ -3942,6 +4156,7 @@
     }
     entries.forEach(function(entry) { frag.appendChild(buildCalCell_(entry)); });
     grid.appendChild(frag);
+    paintPendingMarks_();
   }
 
   // ── Step: checkin — Month-to-month navigation (F3Go30-k5fn.2) ──────────
@@ -4138,21 +4353,12 @@
     // mid-submit for this date.
     if ($('selFailBtn').dataset.saving !== '1') $('selFailBtn').disabled = !isPast;
     $('selFailBtn').title = isPast ? '' : 'Failed can only be set for a past day';
+    paintPendingMarks_();
   }
 
   function submitSelectionCheckin_(btn, value) {
     var dateIso = state.selectedDateIso;
-    submitCheckinWrite_({ btn: btn, dayArg: dateIso, dateIso: dateIso, value: value, onLanded: function(status) {
-      updateCalCellStatus_(dateIso, status);
-      // F3Go30-jsrf: dateIso is NOT guaranteed to still be state.selectedDateIso here — the PAX
-      // may have already clicked a different day while this write's round trip was in flight
-      // (renderSelectionPanel_ unconditionally reassigns state.selectedDateIso to whatever it's
-      // given). Applying a superseded click's panel/selection here would clobber the PAX's actual
-      // current selection out from under them — the exact desync symptom reported live.
-      if (state.selectedDateIso === dateIso) renderSelectionPanel_(dateIso);
-      if (dateIso === state.todayIso) { state.todayStatus = status; renderCheckinStatus_('today', status); }
-      else if (dateIso === state.yesterdayIso) { state.yesterdayStatus = status; renderCheckinStatus_('yesterday', status); }
-    } });
+    submitCheckinWrite_({ btn: btn, dateIso: dateIso, value: value });
   }
 
   $('selYesBtn').addEventListener('click', function() { submitSelectionCheckin_(this, 1); });
@@ -6589,7 +6795,7 @@
   }
 
   document.addEventListener('visibilitychange', function() {
-    if (document.visibilityState === 'visible') silentResumeRefresh_();
+    if (document.visibilityState === 'visible') { rollCheckinDays_(); silentResumeRefresh_(); resendPendingCheckins_(); }
   });
 
   // F3Go30-5nfj.5: run last — see runIdentityBootstrap_'s own docstring for why this can't run

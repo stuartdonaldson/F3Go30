@@ -1,101 +1,57 @@
 const assert = require('node:assert/strict');
 
 const {
-  planTrackerTriggerSync_,
+  planDesiredEditTriggers_,
+  MAX_EDIT_TRIGGERS_,
   clearAllPerTrackerTriggersBySheetId_,
   ttlMonthStart_,
   ttlMergeTrackerRowsAcrossNamespaces_
 } = require('../script/TrackerTriggerLifecycle.js');
 
-// ── planTrackerTriggerSync_ — pure decision function ────────────────────────────────────────
+// ── planDesiredEditTriggers_ — pure decision function (F3Go30-n2yi) ────────────────────────
 
 var today = new Date('2026-07-17T00:00:00');
 
 function noneTrashed_() { return false; }
+function row_(sheetId, month, name) {
+  return { sheetId: sheetId, startDate: month ? new Date(month + '-01T00:00:00') : '', spreadsheetName: name || 'Go30 ' + sheetId };
+}
+function desired_(bound, ns, on, trashed) {
+  return planDesiredEditTriggers_(bound, ns || [], on || today, trashed || noneTrashed_).desired;
+}
 
-// AC1: an active row (current month) with no existing edit trigger is backfilled.
+// The window is previous/current/next month, ordered current, next, previous.
+assert.deepEqual(desired_([row_('prev', '2026-06'), row_('cur', '2026-07'), row_('next', '2026-08')]), ['cur', 'next', 'prev']);
+// Aged out, not yet active, and rows without a sheetId are not desired.
+assert.deepEqual(desired_([row_('stale', '2026-05'), row_('far', '2026-09'), row_('', '2026-07')]), []);
+// December/January boundary.
+assert.deepEqual(
+  desired_([row_('nov', '2026-11'), row_('dec', '2026-12'), row_('jan', '2027-01'), row_('feb', '2027-02'), row_('mar', '2027-03')],
+    [], new Date('2027-01-05T00:00:00')),
+  ['jan', 'feb', 'dec']);
+// Re-created (Expired) and (Smoke) trackers are not desired.
+assert.deepEqual(desired_([row_('e', '2026-07', 'Go30 (Expired)'), row_('s', '2026-07', 'Go30 (Smoke)')]), []);
+// Trashed or gone is not desired, and Drive is only asked about otherwise-eligible rows.
 (function() {
-  var rows = [{ sheetId: 'current', startDate: new Date('2026-07-01T00:00:00') }];
-  var plan = planTrackerTriggerSync_(rows, [], today, noneTrashed_);
-  assert.deepEqual(plan.backfill, ['current']);
-  assert.deepEqual(plan.cleanup, []);
+  var asked = [];
+  var got = desired_([row_('gone', '2026-07'), row_('ok', '2026-07'), row_('old', '2025-01')], [], today,
+    function(id) { asked.push(id); return id === 'gone'; });
+  assert.deepEqual(got, ['ok']);
+  assert.deepEqual(asked, ['gone', 'ok']);
 })();
-
-// An active row that already has an edit trigger is left alone (no duplicate backfill).
+// An unparseable StartDate is not treated as aged out; it is just cut first.
+assert.deepEqual(desired_([row_('undated', null), row_('prev', '2026-06')]), ['prev', 'undated']);
+// Never more than the limit, and a bound tracker is never cut for a namespace one. A sheetId in
+// both sources counts once.
 (function() {
-  var rows = [{ sheetId: 'current', startDate: new Date('2026-07-01T00:00:00') }];
-  var plan = planTrackerTriggerSync_(rows, ['current'], today, noneTrashed_);
-  assert.deepEqual(plan.backfill, []);
-  assert.deepEqual(plan.cleanup, []);
-})();
-
-// Previous and next month rows are still "active" — backfilled, not cleaned up.
-(function() {
-  var rows = [
-    { sheetId: 'prev', startDate: new Date('2026-06-01T00:00:00') },
-    { sheetId: 'next', startDate: new Date('2026-08-01T00:00:00') }
-  ];
-  var plan = planTrackerTriggerSync_(rows, [], today, noneTrashed_);
-  assert.deepEqual(plan.backfill.sort(), ['next', 'prev']);
-  assert.deepEqual(plan.cleanup, []);
-})();
-
-// AC2b: a row older than the previous month (aged out) is cleaned up, even if it has an
-// existing edit trigger and isn't trashed.
-(function() {
-  var rows = [{ sheetId: 'stale', startDate: new Date('2026-05-01T00:00:00') }];
-  var plan = planTrackerTriggerSync_(rows, ['stale'], today, noneTrashed_);
-  assert.deepEqual(plan.backfill, []);
-  assert.deepEqual(plan.cleanup, [{ sheetId: 'stale', reason: 'aged_out' }]);
-})();
-
-// A row two or more months ahead (past the "next month" window) is cleaned up as not-yet-active,
-// even if it already carries an edit trigger — the onEdit window is prev/current/next only.
-(function() {
-  var rows = [{ sheetId: 'far-future', startDate: new Date('2026-09-01T00:00:00') }];
-  var plan = planTrackerTriggerSync_(rows, ['far-future'], today, noneTrashed_);
-  assert.deepEqual(plan.backfill, []);
-  assert.deepEqual(plan.cleanup, [{ sheetId: 'far-future', reason: 'not_yet_active' }]);
-})();
-
-// A far-future row with no existing trigger is also not backfilled.
-(function() {
-  var rows = [{ sheetId: 'far-future-2', startDate: new Date('2026-10-01T00:00:00') }];
-  var plan = planTrackerTriggerSync_(rows, [], today, noneTrashed_);
-  assert.deepEqual(plan.backfill, []);
-  assert.deepEqual(plan.cleanup, [{ sheetId: 'far-future-2', reason: 'not_yet_active' }]);
-})();
-
-// AC2a: a trashed row is cleaned up regardless of its StartDate (even a current-month row).
-(function() {
-  var rows = [{ sheetId: 'trashed-current', startDate: new Date('2026-07-01T00:00:00') }];
-  var plan = planTrackerTriggerSync_(rows, [], today, function(id) { return id === 'trashed-current'; });
-  assert.deepEqual(plan.backfill, []);
-  assert.deepEqual(plan.cleanup, [{ sheetId: 'trashed-current', reason: 'trashed' }]);
-})();
-
-// Trashed takes priority over aged-out in the reported reason (both true — still one entry).
-(function() {
-  var rows = [{ sheetId: 'both', startDate: new Date('2025-01-01T00:00:00') }];
-  var plan = planTrackerTriggerSync_(rows, [], today, function() { return true; });
-  assert.deepEqual(plan.cleanup, [{ sheetId: 'both', reason: 'trashed' }]);
-})();
-
-// Rows without a sheetId are skipped entirely.
-(function() {
-  var rows = [{ sheetId: '', startDate: new Date('2026-07-01') }];
-  var plan = planTrackerTriggerSync_(rows, [], today, noneTrashed_);
-  assert.deepEqual(plan.backfill, []);
-  assert.deepEqual(plan.cleanup, []);
-})();
-
-// A row with no parseable StartDate is treated as not aged-out (never cleaned up for aging),
-// only for trash — same conservative default as other TrackerDB readers in this codebase.
-(function() {
-  var rows = [{ sheetId: 'no-date', startDate: '' }];
-  var plan = planTrackerTriggerSync_(rows, [], today, noneTrashed_);
-  assert.deepEqual(plan.backfill, ['no-date']);
-  assert.deepEqual(plan.cleanup, []);
+  var ns = [];
+  for (var i = 0; i < 20; i++) ns.push(row_('ns' + i, '2026-07'));
+  var plan = planDesiredEditTriggers_([row_('b-prev', '2026-06'), row_('ns0', '2026-07')], ns, today, noneTrashed_);
+  assert.equal(MAX_EDIT_TRIGGERS_, 12);
+  assert.equal(plan.desired.length, MAX_EDIT_TRIGGERS_);
+  assert.deepEqual(plan.desired.slice(0, 2), ['ns0', 'b-prev']);
+  assert.equal(plan.overLimit.length, 21 - MAX_EDIT_TRIGGERS_);
+  assert.equal(plan.overLimit.indexOf('b-prev'), -1);
 })();
 
 // ttlMonthStart_ — first-of-month arithmetic used to compute the "previous month" cutoff.
@@ -170,7 +126,7 @@ assert.equal(ttlMonthStart_(new Date('2026-01-05T00:00:00'), -1).getTime(), new 
 // tracker created inside an ADR-014 namespace-provisioned copy (tools/smokeTestNamespace.js)
 // was invisible to the sweep and its per-tracker triggers could never be cleaned up. This merge
 // step unions the bound spreadsheet's TrackerDB rows with every registered namespace's own
-// TrackerDB rows before handing the combined list to planTrackerTriggerSync_ (unchanged) — same
+// TrackerDB rows for planDesiredEditTriggers_ — same
 // "enumerate NamespaceDB, best-effort per namespace" shape as PaxCache.js's
 // collectKnownTrackerSheetIds_ (F3Go30-440b.2 follow-up).
 

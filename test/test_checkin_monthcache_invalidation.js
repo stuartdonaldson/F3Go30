@@ -45,8 +45,10 @@ function readHtml_(name) {
   assert.ok(applyIdx < callApiIdx, 'submitCheckin_ must call applyOwnDayWrite_ synchronously before callApi');
   assert.doesNotMatch(body, /\.then\(function\(\) \{[\s\S]*invalidateMonthCacheFor_/,
     'submitCheckin_ success handler must no longer invalidate the whole cached month (replaced by write-through)');
-  assert.match(body, /\.catch\(function\(err\) \{\s*revertOwnDayWrite_\(dateIso\);/,
-    'submitCheckin_ failure handler must call revertOwnDayWrite_(dateIso) before reporting the error');
+  assert.match(body, /\.catch\(function\(err\) \{ failCheckinWrite_\(tap, err\); \}\)/,
+    'a failed check-in must go through failCheckinWrite_ (F3Go30-4zjj: restore the confirmed value)');
+  assert.match(src, /function failCheckinWrite_\([\s\S]*?revertOwnDayWrite_\(dateIso\);[\s\S]*?showApiError_\('checkin'/,
+    'failCheckinWrite_ must drop the optimistic value before reporting the error');
 })();
 
 (function testSubmitSelectionCheckinAppliesWriteThroughBeforeCallApiAndRevertsOnFailure() {
@@ -60,8 +62,10 @@ function readHtml_(name) {
   assert.ok(applyIdx < callApiIdx, 'submitSelectionCheckin_ must call applyOwnDayWrite_ synchronously before callApi');
   assert.doesNotMatch(body, /\.then\(function\(\) \{[\s\S]*invalidateMonthCacheFor_/,
     'submitSelectionCheckin_ success handler must no longer invalidate the whole cached month (replaced by write-through)');
-  assert.match(body, /\.catch\(function\(err\) \{ revertOwnDayWrite_\(dateIso\);/,
-    'submitSelectionCheckin_ failure handler must call revertOwnDayWrite_(dateIso) before reporting the error');
+  assert.match(body, /\.catch\(function\(err\) \{ failCheckinWrite_\(tap, err\); \}\)/,
+    'a failed check-in must go through failCheckinWrite_ (F3Go30-4zjj: restore the confirmed value)');
+  assert.match(src, /function failCheckinWrite_\([\s\S]*?revertOwnDayWrite_\(dateIso\);[\s\S]*?showApiError_\('checkin'/,
+    'failCheckinWrite_ must drop the optimistic value before reporting the error');
 })();
 
 console.log('test_checkin_monthcache_invalidation.js: all assertions passed');

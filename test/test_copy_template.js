@@ -158,6 +158,9 @@ function fakeNamespaceDbSheet_(headers, rows) {
   };
 }
 
+// Teardown ends with the best-effort trigger sync, which logs when these fakes cannot serve it.
+global.GasLogger = { log: function() {}, logError: function() {} };
+
 (function testTeardownThrowsWhenNsNotRegistered() {
   var sheet = fakeNamespaceDbSheet_(['NameSpace', 'TemplateId'], [['other-ns', 'tmpl-1']]);
   global.SpreadsheetApp = { getActiveSpreadsheet: function() { return { getSheetByName: function() { return sheet; } }; } };

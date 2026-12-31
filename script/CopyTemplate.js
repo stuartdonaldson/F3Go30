@@ -5,12 +5,11 @@
  * recent real monthly tracker spreadsheets into a new Drive folder, then rebuilds that copy's
  * TrackerDB/PaxDB sheets from scratch using only the copied trackers' (new) SheetIds.
  *
- * Installs an edit trigger (setupTrackerEditTrigger_, F3Go30-o39s.5/C4) on each copied tracker
- * so a human editing one directly keeps PaxCache coherent — otherwise copied trackers would have
- * no trigger at all, since Drive file copies don't carry installable triggers with them (those
- * live in the script project that created them, not on the spreadsheet file). Deliberately does
+ * Installs no trigger itself. After the NamespaceDB row is written it runs the trigger sync
+ * (TrackerTriggerLifecycle.js), which gives a non-smoke namespace's trackers edit triggers within
+ * the global limit and a smoke namespace none (F3Go30-n2yi). Deliberately does
  * NOT set up form-submit triggers, HC Forms, TinyURL short links, or deploy anything else — this
- * only gets the files (+ edit-trigger coverage) in place. Manually initializing/deploying the
+ * only gets the files in place. Manually initializing/deploying the
  * rest of the new environment is left to the operator (see docs/OPERATIONS.md §CopyTemplate).
  *
  * ENV-STANDUP VISION: this module is the precursor step for spinning up a realistic-prod-data
@@ -27,10 +26,10 @@
  */
 
 var gasRequire_ = (typeof require === 'function') ? require('./GasRequire.js').gasRequire_ : globalThis.gasRequire_;
-var copyTemplateGo30ToolsModule_ = gasRequire_('./go30tools.js', ['_readTrackerDbRowsBySheetId_', '_computeTrackerMetrics_', '_buildTrackerMetadata_', '_loadPaxData', '_updateTrackerDB', '_updatePaxDB', 'appendNamespaceRegistryRow_', '_lookupNamespaceRegistryRow_', 'removeNamespaceRegistryRow_']);
+var copyTemplateGo30ToolsModule_ = gasRequire_('./go30tools.js', ['_readTrackerDbRowsBySheetId_', '_computeTrackerMetrics_', '_buildTrackerMetadata_', '_loadPaxData', '_updateTrackerDB', '_updatePaxDB', 'appendNamespaceRegistryRow_', '_lookupNamespaceRegistryRow_', 'removeNamespaceRegistryRow_', '_trackerNameExclusionReason_']);
 var copyTemplateUtilitiesModule_ = gasRequire_('./Utilities.js', ['upsertConfigSheetRow_']);
-var copyTemplateTrackerEditTriggerModule_ = gasRequire_('./TrackerEditTrigger.js', ['setupTrackerEditTrigger_']);
-var ct_setupTrackerEditTrigger_ = copyTemplateTrackerEditTriggerModule_.setupTrackerEditTrigger_;
+var copyTemplateTriggerLifecycleModule_ = gasRequire_('./TrackerTriggerLifecycle.js', ['syncTrackerTriggersBestEffort_']);
+var ct_syncTrackerTriggersBestEffort_ = copyTemplateTriggerLifecycleModule_.syncTrackerTriggersBestEffort_;
 var copyTemplateSignupWebappModule_ = gasRequire_('./signupWebapp.js', ['getCurrentAndNextMonths_']);
 var ct_getCurrentAndNextMonths_ = copyTemplateSignupWebappModule_.getCurrentAndNextMonths_;
 var copyTemplatePaxCacheModule_ = gasRequire_('./PaxCache.js', ['wipePaxCacheAndRelatedCachesForSheet_']);
@@ -45,6 +44,7 @@ var ct_updatePaxDB = copyTemplateGo30ToolsModule_._updatePaxDB;
 var ct_appendNamespaceRegistryRow_ = copyTemplateGo30ToolsModule_.appendNamespaceRegistryRow_;
 var ct_lookupNamespaceRegistryRow_ = copyTemplateGo30ToolsModule_._lookupNamespaceRegistryRow_;
 var ct_removeNamespaceRegistryRow_ = copyTemplateGo30ToolsModule_.removeNamespaceRegistryRow_;
+var ct_trackerNameExclusionReason_ = copyTemplateGo30ToolsModule_._trackerNameExclusionReason_;
 
 /**
  * Filters TrackerDB rows down to real, non-smoke, non-expired monthly trackers and returns
@@ -57,10 +57,7 @@ var ct_removeNamespaceRegistryRow_ = copyTemplateGo30ToolsModule_.removeNamespac
 function selectRecentRealTrackerRows_(trackerRows, count) {
 	var real = (trackerRows || []).filter(function(row) {
 		if (!row || !row.sheetId) return false;
-		var name = String(row.spreadsheetName || '');
-		if (name.indexOf('(Smoke)') !== -1) return false;
-		if (name.indexOf('(Expired)') !== -1) return false;
-		return true;
+		return !ct_trackerNameExclusionReason_(row.spreadsheetName);
 	});
 
 	real.sort(function(a, b) {
@@ -236,14 +233,6 @@ function copyTemplateToNewEnvironment_(folderName, sourceTemplateId, trackerCoun
 		var metrics = ct_computeTrackerMetrics_(trackerValues);
 		var metadata = ct_buildTrackerMetadata_(copiedSpreadsheet, trackerSheet, trackerValues, null);
 
-		// C4 (F3Go30-o39s.5): copied trackers get no triggers of their own from Drive's file
-		// copy (installable triggers live in the script project that created them, not on the
-		// spreadsheet file), so without this a human editing a namespace/smoke tracker directly
-		// would silently get no PaxCache invalidation at all. Copied trackers carry no HC Form
-		// (formId is left blank; see buildCopiedTrackerDbRow_ below; ADR-024 retired the Form).
-		ct_setupTrackerEditTrigger_(copiedSpreadsheet);
-		logFn('  Installed edit trigger for ' + copiedFile.getName());
-
 		var copiedFileInfo = { sheetId: newSheetId, spreadsheetName: copiedFile.getName() };
 		newTrackerDbRows.push(buildCopiedTrackerDbRow_(copiedFileInfo, metadata, metrics));
 		Array.prototype.push.apply(paxRows, ct_loadPaxData(copiedSpreadsheet, newSheetId, metadata.startDate));
@@ -268,6 +257,8 @@ function copyTemplateToNewEnvironment_(folderName, sourceTemplateId, trackerCoun
 		kind: kind
 	});
 	logFn('Registered NamespaceDB row: NameSpace="' + folderName + '" -> TemplateId=' + newTemplateId + ' (Kind=' + kind + ').');
+	// Only after registration, so no trigger can exist for a copy that no registry knows about.
+	ct_syncTrackerTriggersBestEffort_();
 
 	return {
 		newFolderId: newFolder.getId(),
@@ -284,9 +275,8 @@ function copyTemplateToNewEnvironment_(folderName, sourceTemplateId, trackerCoun
  * Tears down a namespace environment provisioned by copyTemplateToNewEnvironment_, per
  * ADR-014 D6 lifecycle (i5md.4). Removes the NamespaceDB row FIRST — this is the primary
  * safety cut, since it makes the ns unresolvable via resolveTemplateSpreadsheet_ immediately,
- * regardless of whether the Drive trash step below succeeds. Namespace environments install no
- * triggers of their own (see file header), so there is no trigger-leak mode to guard against
- * here — unlike cleanupTrackerArtifact_, which must also clear a form-submit trigger.
+ * regardless of whether the Drive trash step below succeeds. Ends with the trigger sync, which
+ * deletes any edit trigger left on the removed namespace's trackers (F3Go30-n2yi).
  * @param {string} ns NameSpace to tear down.
  * @param {boolean=} trashFolder Also trash the environment's whole Drive folder (the Template
  *   copy + every tracker spreadsheet copied alongside it, since copyTemplateToNewEnvironment_
@@ -325,6 +315,8 @@ function teardownNamespaceEnvironment_(ns, trashFolder, logFn) {
 			logFn('Could not determine environment folder for TemplateId=' + registryRow.templateId + ' -- skipped folder trash.');
 		}
 	}
+
+	ct_syncTrackerTriggersBestEffort_();
 
 	return {
 		nameSpace: ns,

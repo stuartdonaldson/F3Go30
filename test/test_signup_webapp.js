@@ -252,3 +252,21 @@ console.log('test_signup_webapp.js: PASS');
   assert.equal(blank.teamType, '');
   assert.equal(blank.team, '');
 }
+
+// F3Go30-yvjz: PaxDB rows in any order — the pre-fill comes from the latest month, not the last row.
+{
+  const { findPaxDbMatch_ } = require('../script/signupWebapp.js');
+  const rows = [
+    ['SheetId', 'Date', 'F3 Name', 'Email', 'WHAT'],
+    ['dec', new Date(2026, 11, 1), 'Anchor', 'anchor@example.com', 'December goal'],
+    ['aug', new Date(2026, 7, 1), 'Anchor', 'anchor@example.com', 'August goal'],
+  ];
+  const ss = { getSheetByName: (name) => name === 'PaxDB' ? { getDataRange: () => ({ getValues: () => rows }) } : null };
+  const savedLogger = global.GasLogger;
+  global.GasLogger = { log: () => {} };
+  const match = findPaxDbMatch_(ss, ' anchor ', 'ANCHOR@example.com');
+  global.GasLogger = savedLogger;
+  assert.equal(match.what, 'December goal');
+  assert.equal(match.sheetId, 'dec');
+  console.log('PASS: findPaxDbMatch_ picks the latest Date whatever the row order');
+}

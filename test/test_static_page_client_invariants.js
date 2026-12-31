@@ -149,7 +149,10 @@ const { readStaticPage_, extractFunction_, extractBoardAccessor_, makeFakeLocalS
   assert.ok(applyIdx < callApiIdx, 'submitCheckin_ must call applyOwnDayWrite_ synchronously before callApi');
   assert.doesNotMatch(body, /\.then\(function\(\) \{[\s\S]*invalidateMonthCacheFor_/,
     'submitCheckin_ success handler must not invalidate the whole cached month (write-through only)');
-  assert.match(body, /revertOwnDayWrite_\(dateIso\);/, 'submitCheckin_ failure handler must call revertOwnDayWrite_(dateIso)');
+  assert.match(body, /\.catch\(function\(err\) \{ failCheckinWrite_\(tap, err\); \}\)/,
+    'a failed check-in must go through failCheckinWrite_ (F3Go30-4zjj: restore the confirmed value)');
+  assert.match(src, /function failCheckinWrite_\([\s\S]*?revertOwnDayWrite_\(dateIso\);[\s\S]*?showApiError_\('checkin'/,
+    'failCheckinWrite_ must drop the optimistic value before reporting the error');
 })();
 
 (function testStaticPageSubmitSelectionCheckinAppliesWriteThroughBeforeCallApiAndRevertsOnFailure() {
@@ -163,7 +166,10 @@ const { readStaticPage_, extractFunction_, extractBoardAccessor_, makeFakeLocalS
   assert.ok(applyIdx < callApiIdx, 'submitSelectionCheckin_ must call applyOwnDayWrite_ synchronously before callApi');
   assert.doesNotMatch(body, /\.then\(function\(\) \{[\s\S]*invalidateMonthCacheFor_/,
     'submitSelectionCheckin_ success handler must not invalidate the whole cached month (write-through only)');
-  assert.match(body, /revertOwnDayWrite_\(dateIso\);/, 'submitSelectionCheckin_ failure handler must call revertOwnDayWrite_(dateIso)');
+  assert.match(body, /\.catch\(function\(err\) \{ failCheckinWrite_\(tap, err\); \}\)/,
+    'a failed check-in must go through failCheckinWrite_ (F3Go30-4zjj: restore the confirmed value)');
+  assert.match(src, /function failCheckinWrite_\([\s\S]*?revertOwnDayWrite_\(dateIso\);[\s\S]*?showApiError_\('checkin'/,
+    'failCheckinWrite_ must drop the optimistic value before reporting the error');
 })();
 
 // ── F3Go30-k5fn.3 AC1: the month-to-month navigation model, executed (not just pattern-matched) ─

@@ -45,7 +45,7 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_ } = require('./live-check-helpers.js');
+const { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_, waitForCheckinsSaved_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
 const DEMO_PAX = { f3Name: 'NoSadClown', email: 'nosadclown@example.com' };
@@ -238,6 +238,7 @@ test.describe('Static check-in front end (client, live SIT)', () => {
         await expect(page.locator(`.cal-cell[data-date="${futureIso}"]`)).toHaveClass(new RegExp('st-' + probeStatus));
 
         // Verify server-side, independent of the browser.
+        await waitForCheckinsSaved_(page);
         const check = await page.request.post(checkinUrl + '?cmd=checkin', {
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           data: JSON.stringify({ action: 'identify', token: sessionGuid }),
@@ -249,6 +250,7 @@ test.describe('Static check-in front end (client, live SIT)', () => {
 
         await page.locator(restoreBtnId).click();
         await expect(page.locator(`.cal-cell[data-date="${futureIso}"]`)).toHaveClass(new RegExp('st-' + originalStatus));
+        await waitForCheckinsSaved_(page); // or closing the page drops the queued restore
       });
     });
   });

@@ -311,11 +311,12 @@ function createTrackerSpreadsheet_(options) {
       invalidateTrackerDbAvailableMonthsCache_(sourceSpreadsheet);
     }
 
-    // Edit-trigger PaxCache invalidation (F3Go30-440b.4): installed once here, from the Template,
-    // targeting the new tracker directly (ADR-010) — so a manual Sheets-UI edit on this
-    // tracker proactively invalidates the shared cache (the sole invalidation path for such
-    // edits since F3Go30-o39s.7 retired the per-request Drive-modtime poll).
-    setupTrackerEditTrigger_(newSpreadsheet);
+    // Edit-trigger PaxCache invalidation (F3Go30-440b.4): the sync (ADR-010 centralised, run after
+    // the TrackerDB row above exists) is the only creator. It frees stale slots first and never
+    // fails creation (F3Go30-n2yi). Bare global, same convention as the call above.
+    if (typeof syncTrackerTriggersBestEffort_ === 'function') {
+      syncTrackerTriggersBestEffort_();
+    }
 
     var signupShortUrl = ensureSignupShortUrl_(configSheet, configData, nameSpace);
 

@@ -26,9 +26,9 @@
 const NO_LIVE_SESSION = 'no_live_session';
 const LIVE = 'live';
 
-/** The only network-free spec today — every request intercepted, nothing here can fail because
- * SIT is having a bad minute (the exact failure mode it defends against). */
-const NO_LIVE_SESSION_SPECS = ['transport-resilience.spec.js'];
+/** The network-free specs — every request intercepted, nothing here can fail because SIT is
+ * having a bad minute (the exact failure mode they defend against). */
+const NO_LIVE_SESSION_SPECS = ['transport-resilience.spec.js', 'optimistic-checkin.spec.js'];
 
 /** Purpose exclusions: real specs that are neither tier's member, for a stated reason. Not run by
  * any declared tier; kept directly runnable by their own script. */

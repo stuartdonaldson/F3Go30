@@ -200,9 +200,84 @@ const {
   ]);
   var ss = makeFakeSpreadsheet_(sheet);
 
-  touchCheckinSession_(ss, 2);
+  touchCheckinSession_(ss, 2, 'guid-3');
   assert.equal(sheet._rows[0][3], '2026-06-01T00:00:00.000Z', 'Created At must not change');
   assert.notEqual(sheet._rows[0][4], '2026-06-01T00:00:00.000Z', 'Last Used At must be bumped');
+}
+
+// F3Go30-30gp: rows re-ordered by hand — touch must write the row that holds the guid, never the
+// indexed position, and repair the index. A guid that is gone writes nothing and leaves the index.
+{
+  resetFakeProps_();
+  var sheet = makeFakeSessionsSheet_([
+    ['guid-b', 'Bravo', 'b@example.com', '2026-06-02T00:00:00.000Z', '2026-06-02T00:00:00.000Z'],
+    ['guid-a', 'Alpha', 'a@example.com', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z'],
+  ]);
+  var ss = makeFakeSpreadsheet_(sheet);
+  var stale = { row: 2, f3Name: 'Alpha', email: 'a@example.com', createdAt: '2026-06-01T00:00:00.000Z', lastUsedAt: '2026-06-01T00:00:00.000Z' };
+  fakeProps.setProperty('CHECKIN_SESSION_ROSTER_INDEX', JSON.stringify({ 'guid-a': stale, 'guid-gone': stale }));
+
+  touchCheckinSession_(ss, 2, 'guid-a');
+  assert.equal(sheet._rows[0][4], '2026-06-02T00:00:00.000Z', "another PAX's row is untouched");
+  assert.notEqual(sheet._rows[1][4], '2026-06-01T00:00:00.000Z', 'the row holding the guid is bumped');
+  var repaired = JSON.parse(fakeProps.getProperty('CHECKIN_SESSION_ROSTER_INDEX'))['guid-a'];
+  assert.equal(repaired.row, 3);
+  assert.equal(repaired.lastUsedAt, sheet._rows[1][4]);
+
+  var before = JSON.stringify(sheet._rows);
+  touchCheckinSession_(ss, 2, 'guid-gone');
+  assert.equal(JSON.stringify(sheet._rows), before, 'a missing guid writes nothing');
+  assert.equal(JSON.parse(fakeProps.getProperty('CHECKIN_SESSION_ROSTER_INDEX'))['guid-gone'], undefined);
+}
+
+// F3Go30-30gp: a future Last Used At is a deliberate never-expire marker — touch leaves it, and
+// cleanup keeps it, including a never-revisited row and a Date-typed (hand-entered) cell.
+{
+  resetFakeProps_();
+  var never = '2099-01-01T00:00:00.000Z';
+  var sheet = makeFakeSessionsSheet_([
+    ['keep-revisited', 'A', 'a@example.com', '2026-01-01T00:00:00.000Z', never],
+    ['keep-never-revisited', 'B', 'b@example.com', never, never],
+    ['keep-date-cell', 'C', 'c@example.com', new Date('2026-01-01T00:00:00.000Z'), new Date(never)],
+  ]);
+  var ss = makeFakeSpreadsheet_(sheet);
+  global.SpreadsheetApp = { getActiveSpreadsheet: function() { return ss; } };
+
+  touchCheckinSession_(ss, 2, 'keep-revisited');
+  assert.equal(sheet._rows[0][4], never, 'touch must not overwrite a future date');
+
+  assert.deepEqual(cleanupStaleCheckinSessions_(new Date('2027-06-01T00:00:00.000Z')), { checked: 3, purged: 0, kept: 3 });
+}
+
+// F3Go30-30gp: cleanup rewrites rows, so it holds the script lock and skips without it.
+{
+  resetFakeProps_();
+  var sheet = makeFakeSessionsSheet_([
+    ['abandoned', 'Ghost', 'ghost@example.com', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'],
+  ]);
+  var ss = makeFakeSpreadsheet_(sheet);
+  global.SpreadsheetApp = { getActiveSpreadsheet: function() { return ss; } };
+  var savedLock = global.LockService;
+  global.LockService = { getScriptLock: function() { return { waitLock: function() { throw new Error('busy'); }, releaseLock: function() {} }; } };
+  assert.deepEqual(cleanupStaleCheckinSessions_(new Date('2026-07-06T00:00:00.000Z')), { skipped: 'lock' });
+  assert.equal(sheet._rows[0][0], 'abandoned');
+  global.LockService = savedLock;
+}
+
+// F3Go30-30gp: a failed index write is logged, not swallowed.
+{
+  resetFakeProps_();
+  var ss = makeFakeSpreadsheet_(makeFakeSessionsSheet_([]));
+  fakeProps.setProperty = function() { throw new Error('Argument too large: value'); };
+  var logged = [];
+  var savedLog = global.GasLogger.log;
+  global.GasLogger.log = function(tag, data) { logged.push({ tag: tag, data: data }); };
+  createOrTouchCheckinSession_(ss, 'guid-big', 'Big', 'big@example.com');
+  global.GasLogger.log = savedLog;
+  var failure = logged.filter(function(l) { return l.tag === 'checkinSession.rosterIndex.writeFailed'; })[0];
+  assert.ok(failure, 'expected the write failure to be logged');
+  assert.equal(failure.data.entries, 1);
+  assert.match(failure.data.error, /too large/);
 }
 
 // cleanupStaleCheckinSessions_ purges a never-revisited row past the abandoned threshold and a
@@ -235,20 +310,20 @@ const {
   });
 }
 
-// findCheckinSessionByIdentity_ matches on F3 Name + Email case-insensitively, prefers the most
-// recent (bottom-most) matching row, and returns null on no match or a missing sheet.
+// findCheckinSessionByIdentity_ matches on F3 Name + Email case-insensitively, prefers the latest
+// Last Used At whatever the row order, and returns null on no match or a missing sheet.
 {
   resetFakeProps_();
   var sheet = makeFakeSessionsSheet_([
-    ['guid-old', 'Anchor', 'anchor@example.com', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'],
     ['guid-new', 'Anchor', 'anchor@example.com', '2026-06-01T00:00:00.000Z', '2026-06-10T00:00:00.000Z'],
+    ['guid-old', 'Anchor', 'anchor@example.com', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'],
     ['guid-ivan', 'Crazy Ivan', 'ivan@example.com', '2026-06-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z'],
   ]);
   var ss = makeFakeSpreadsheet_(sheet);
 
   var hit = findCheckinSessionByIdentity_(ss, '  anchor ', 'ANCHOR@example.com');
-  assert.equal(hit.guid, 'guid-new', 'prefers the most recent matching session row');
-  assert.equal(hit.row, 3);
+  assert.equal(hit.guid, 'guid-new', 'prefers the latest Last Used At, not the lowest row');
+  assert.equal(hit.row, 2);
 
   assert.equal(findCheckinSessionByIdentity_(ss, 'Anchor', 'wrong@example.com'), null, 'email must also match');
   assert.equal(findCheckinSessionByIdentity_(ss, 'Nobody', 'ivan@example.com'), null, 'f3Name must also match');
@@ -484,7 +559,7 @@ const {
   resetCheckinSessionResolveMemo_();
   var forcedLastUsedAt = '2099-01-01T00:00:00.000Z'; // far from "now" so it can't collide with createdAt by timing luck
   var realDate = Date;
-  global.Date = function() { return new realDate(forcedLastUsedAt); };
+  global.Date = function(value) { return new realDate(arguments.length ? value : forcedLastUsedAt); }; // only "now" is forced
   global.Date.now = realDate.now;
   try {
     touchCheckinSession_(ss, before.row, 'guid-touch');

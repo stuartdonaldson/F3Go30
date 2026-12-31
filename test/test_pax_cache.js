@@ -1204,4 +1204,19 @@ it('purge stale pax cache wrapper runs under trigger name', function() {
   delete global.SpreadsheetApp;
 });
 
+// The clock trigger calls the wrapper with a TriggerEvent object, which must not become an Invalid
+// Date (every age comparison would then be false and nothing would ever be purged).
+it('a trigger event argument still purges by age', function() {
+  resetProps_();
+  var oldStart = new Date(Date.now() - (PAX_CACHE_PURGE_RETENTION_DAYS_ + 5) * 24 * 60 * 60 * 1000);
+  var activeSpreadsheet = makeFakeTrackerDbSpreadsheet_([{ sheetId: 'sheet-old', startDate: oldStart }]);
+  global.SpreadsheetApp = { getActiveSpreadsheet: function() { return activeSpreadsheet; } };
+  setPaxCacheRow_('tracker', 'sheet-old', 'Crazy Ivan', ['old']);
+
+  var result = purgeStalePaxCache({ triggerUid: '123', year: 2026 });
+  assert.equal(result.purged, 1);
+
+  delete global.SpreadsheetApp;
+});
+
 });

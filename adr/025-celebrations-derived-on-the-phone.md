@@ -24,6 +24,10 @@ milestones at check-in and store a bitmask per PAX per month. Since then:
 The phone derives each milestone from the before and after day values of the write it just made,
 and no report-once state is stored on the server or on the device.
 
+Amended 2026-12-29 (F3Go30-4zjj): check-in is optimistic. The daily animation plays at the tap;
+milestones are still derived only from a write the server has confirmed. The stored unsent check-in
+is a write record, not report-once state.
+
 A list held in memory for the session stops a repeat when a day is toggled. The only new data is
 the viewer's `priorMonthDayValues` on the dashboard response, widened from 13 to 31 days.
 

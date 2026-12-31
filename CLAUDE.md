@@ -77,7 +77,8 @@ close reason (`bd show F3Go30-emwk`, closed).
 Before writing implementation code, invoke the **implementation-gate** skill (global CLAUDE.md §8).
 
 **`pnpm run test:regression` is the `H13` one-regression-entry-point.** It composes
-`test:local` (56 network-free node files + the one network-free Playwright spec) then
+`test:local` (the network-free node files + the network-free Playwright specs listed as
+`NO_LIVE_SESSION_SPECS` in `tests/playwright/tiers.js`) then
 `test:live` (the full declared live Playwright tier + the GasLogger/Axiom check) with a real
 `&&` gate — `test:live` never opens a live session unless `test:local` is green. Run just one
 tier with `pnpm run test:local` / `pnpm run test:live`. (The node tier is 60 files as of

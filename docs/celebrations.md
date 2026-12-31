@@ -9,7 +9,7 @@ Mock-up: `static-pages/src/inspire/checkin-celebrations.html` (delete once the f
 | Moment | Rule | Level |
 |---|---|---|
 | Daily hit, daily miss | a check-in for today or yesterday; older days get a plain checkmark | button |
-| Second miss in a row | calm line, no joke | button |
+| Second miss in a row | calm line and a plain checkmark, no joke | button |
 | Streak broke | a miss ending a run of 5 or more | button |
 | Streak | 5, 10, 20 or 30 hits in a row; can repeat in a month after a broken run | 5, 10: slide-up; 20, 30: pop-up |
 | Complete week | all seven days Sunday–Saturday are hits, counted across a month end; late entries count | slide-up |
@@ -23,8 +23,11 @@ Levels: **button** (animation at the check-in button), **slide-up** (from the bo
 
 ## Behaviour
 
-- One celebration per check-in: the highest level leads and the others are listed under it. A
-  milestone replaces the daily animation.
+- The daily animation plays at the tap, before the server confirms, so it can occasionally be
+  wrong; a save that fails ends it and restores the previous status.
+- Milestones wait for the server's confirmation and may follow the daily animation a few seconds
+  later rather than replace it. Several milestones make one celebration: the highest level leads and
+  the others are listed under it.
 - Button animations play on the check-in screen. Higher levels play on the check-in or dashboard
   screen. Nothing plays over an open form or pop-up.
 - Days not known to the phone are never treated as earning a milestone.
@@ -42,8 +45,9 @@ derived from the date and the PAX name, so a re-tap repeats it and nothing is st
 ## Build notes
 
 - `static-pages/src/celebrations.js` and `.css`, loaded with a deferred script tag; `index.html`
-  gains that tag and two guarded calls. A failure in celebration code must never block or revert
-  a check-in.
+  makes four guarded calls: `before()` and `tap()` around painting the tap, `after()` on
+  confirmation, `failed()` on a failed save. A failure in celebration code must never block or
+  revert a check-in.
 - The mock-up's hooks into the app are not to be copied; see the review findings on the F3Go30-koqf
   build tasks.
 - `computeStreakLocal_` reads `null` as a broken streak and the month grid includes future days:
@@ -52,11 +56,13 @@ derived from the date and the PAX name, so a re-tap repeats it and nothing is st
 - A run bounded by a day the phone does not know earns no streak milestone. An empty prior-month
   history counts as blank days only when the dashboard response says `priorMonthAbsent: true` (the
   prior month was read and has no row for the PAX). A failed read or no prior tracker is unknown.
-- `Celebrations.after()` returns a promise that resolves when the animation is over (at once when
-  nothing plays); `index.html` arms the sign-up reminder from it (`armSignupReminderAfter_`). A
-  renderer's returned promise is waited on the same way.
+- `Celebrations.after()` returns a promise that resolves when the animation and any milestone are
+  over (at once when nothing plays); `index.html` arms the sign-up reminder from it
+  (`armSignupReminderAfter_`). A renderer's returned promise is waited on the same way.
+- A resent check-in (saved on a later launch) is not animated and earns no milestone.
 - A second miss counts a Failed day as a miss.
 - `index.html` also has one line in `applyServerConfig_` that stores the `Celebrations` switch.
-- A higher level plugs in with `Celebrations.setMilestoneRenderer(fn(result, ctx))`; returning
-  true replaces the daily animation. `rules.judge` already returns every milestone with a session
-  id, and `rules.bonusEarns` covers the bonus moment.
+- A higher level plugs in with `Celebrations.setMilestoneRenderer(fn(result, ctx))`. It is called
+  only with confirmed values (a day still unconfirmed counts as what it last confirmed), after the
+  daily animation. `rules.judge` already returns every milestone with a session id, and
+  `rules.bonusEarns` covers the bonus moment.

@@ -1,3 +1,7 @@
+var gasRequire_ = (typeof require === 'function') ? require('./GasRequire.js').gasRequire_ : globalThis.gasRequire_;
+// Resolved at call time: go30tools.js may load after this file in Apps Script.
+function dateArgOrNow_mm_(value) { return gasRequire_('./go30tools.js', ['dateArgOrNow_']).dateArgOrNow_(value); }
+
 function setupDailyMinusOneTrigger() {
   clearDailyMinusOne();
   
@@ -37,10 +41,7 @@ function markEmptyCellsAsMinusOne_(contextDate) {
   // Marking happens on (contextDate - 2 days), not today — must dispatch on that date, or a
   // run on the 1st/2nd of a month resolves to the brand-new (wrong) tracker instead of the
   // one that actually has that day's column (month-boundary dispatch bug).
-  // Guard against GAS trigger event objects: time-based triggers pass a TriggerEvent as the
-  // first arg (truthy non-Date), so `new Date(contextDate)` would produce an Invalid Date.
-  var today = contextDate instanceof Date ? contextDate
-    : new Date(typeof contextDate === 'string' || typeof contextDate === 'number' ? contextDate : Date.now());
+  var today = dateArgOrNow_mm_(contextDate);
   var thresholdDate = new Date(today);
   thresholdDate.setDate(thresholdDate.getDate() - 2);
 
@@ -61,29 +62,10 @@ function markEmptyCellsAsMinusOne_(contextDate) {
   // boundary the marked tracker IS the prior month, and reloading both still covers the
   // current-month cache the webapp is actively serving.
   refreshPaxCacheForCurrentAndPriorMonths_(today);
-  syncTrackerTriggersBestEffort_(today);
+  // Nightly trigger sweep (TrackerTriggerLifecycle.js); the typeof guard is for this file's own
+  // unit tests, which do not load it.
+  if (typeof syncTrackerTriggersBestEffort_ === 'function') syncTrackerTriggersBestEffort_(today);
   return markedCount;
-}
-
-/**
- * Best-effort nightly trigger-lifecycle sweep (F3Go30 2026-08-20 SIT quota incident) —
- * bounds per-tracker onEdit/form-submit trigger growth to the previous/current/next-month
- * window (TrackerTriggerLifecycle.js's syncTrackerTriggers_/planTrackerTriggerSync_), on the
- * same nightly cadence as the −1 marking run rather than relying solely on the admin-triggered
- * sweep or a deploy to catch quota buildup between deploys. Runs against the bound spreadsheet
- * (the Template, which holds TrackerDB) — same convention as this file's historyScopeId.
- * Guarded so a missing syncTrackerTriggers_ (not loaded, e.g. this file's own unit tests) or any
- * failure never blocks the marking run itself; only logged.
- * @param {Date} today
- */
-function syncTrackerTriggersBestEffort_(today) {
-  if (typeof syncTrackerTriggers_ !== 'function') return;
-  try {
-    var result = syncTrackerTriggers_(SpreadsheetApp.getActiveSpreadsheet(), today);
-    GasLogger.log('markEmptyCellsAsMinusOne.triggerSync', result);
-  } catch (e) {
-    GasLogger.log('markEmptyCellsAsMinusOne.triggerSyncFailed', { error: e.message });
-  }
 }
 
 /**
@@ -187,8 +169,7 @@ function applyMinusOneToTrackerSheet_(spreadsheet, contextDate, historyScopeId) 
   var markedCount = 0;
 
   if (sheet) {
-    var currentDate = contextDate instanceof Date ? contextDate
-      : new Date(typeof contextDate === 'string' || typeof contextDate === 'number' ? contextDate : Date.now());
+    var currentDate = dateArgOrNow_mm_(contextDate);
 
     // Calculate the date for thresholdday - Day before yesterday.
     var thresholdday = new Date(currentDate);
@@ -257,7 +238,6 @@ if (typeof module !== 'undefined' && module.exports) {
     markEmptyCellsAsMinusOne_: markEmptyCellsAsMinusOne_,
     applyMinusOneToTrackerSheet_: applyMinusOneToTrackerSheet_,
     refreshPaxCacheForSheet_: refreshPaxCacheForSheet_,
-    refreshPaxCacheForCurrentAndPriorMonths_: refreshPaxCacheForCurrentAndPriorMonths_,
-    syncTrackerTriggersBestEffort_: syncTrackerTriggersBestEffort_
+    refreshPaxCacheForCurrentAndPriorMonths_: refreshPaxCacheForCurrentAndPriorMonths_
   };
 }

@@ -110,10 +110,8 @@ const ENTRY_POINT_REGISTRY = {
     '[admin] creates a tracker for an explicitly named month (the backfill path for a month runAutoGenerate skipped)',
   'admin.cleanupTracker':
     '[admin] removes a tracker\'s TrackerDB and PaxDB rows and optionally trashes the spreadsheet and its linked HC Form',
-  'admin.deleteOrphanedTriggers':
-    '[admin] deletes project triggers whose target spreadsheet no longer exists',
   'admin.syncTrackerTriggers':
-    '[admin] runs planTrackerTriggerSync_ and applies it — backfills edit triggers on active rows, cleans up aged-out ones',
+    '[admin] makes the per-tracker edit triggers match the desired set (in-window bound and non-smoke namespace trackers, at most 12)',
   'admin.invalidateAllCache':
     '[admin] wipes PaxCache and the dashboard\'s full-roster cache keys, forcing a cold rebuild',
   'admin.setWebappUrl':
@@ -204,7 +202,6 @@ const ENTRY_POINT_CLASSES = {
   'admin.runAutoGenerate': CLASS_ADMIN,
   'admin.createTrackerForMonth': CLASS_ADMIN,
   'admin.cleanupTracker': CLASS_ADMIN,
-  'admin.deleteOrphanedTriggers': CLASS_ADMIN,
   'admin.syncTrackerTriggers': CLASS_ADMIN,
   'admin.invalidateAllCache': CLASS_ADMIN,
   'admin.setWebappUrl': CLASS_ADMIN,
@@ -269,10 +266,8 @@ const ENTRY_POINT_DEFERRED = {
     '[permanent] deletes a script property on the shared deployment; a suite-driven call could remove a real key from the live SIT project outside a disposable namespace — same shared-state objection as setScriptProperties — F3Go30-bm2m',
   'admin.runAutoGenerate':
     '[backlog] creates a real tracker, spreadsheet, form and triggers; currently blocked outright on SIT by the Apps Script per-script trigger quota (bd memory F3Go30-sit-trigger-quota-exceeded) — F3Go30-y8j7.2',
-  'admin.deleteOrphanedTriggers':
-    '[permanent] deletes triggers project-wide on the shared deployment, outside any per-run sandbox — F3Go30-y8j7.2',
   'admin.syncTrackerTriggers':
-    '[permanent] same shared-trigger-state objection as deleteOrphanedTriggers; the decision function planTrackerTriggerSync_ is fully node-tested, which is where the logic actually lives — F3Go30-y8j7.2',
+    '[permanent] deletes and creates triggers project-wide on the shared deployment, outside any per-run sandbox; planner and orchestration are node-tested, and inspire-pax-name-live-check asserts the trigger list around a namespace copy/teardown — F3Go30-y8j7.2',
   'admin.setWebappUrl':
     '[permanent] rewrites the URL every generated link resolves against for the whole deployment — F3Go30-y8j7.2',
   'admin.setContextDate':
@@ -338,7 +333,7 @@ const ENTRY_POINT_DEFERRED = {
   // permanent: each mutates deployment-wide trigger state (install or delete), the SIT project
   // is already at its trigger quota (bd memory F3Go30-sit-trigger-quota-exceeded), and there is
   // no per-run sandbox to contain the blast radius — same shared-state objection the .2/.3
-  // siblings already established for admin.deleteOrphanedTriggers/syncTrackerTriggers and the
+  // siblings already established for admin.syncTrackerTriggers and the
   // trigger-class deferrals above.
   //
   // The other two were originally assumed drivable "from the same GAS-editor harness copy-and-

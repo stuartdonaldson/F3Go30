@@ -271,7 +271,8 @@ entry points.
 | `tracker-edit-trigger-live-check` | `onEdit` handler against a genuine human Sheets-UI edit | `handleTrackerEdit_` | `tracker edit-trigger-fires-on-human-edit` | `onEdit` never fires for API writes (ADR-013), so no other path can prove it | **live (authenticated Google browser session)** | built |
 | `tracker-create-without-form-live-check` | Tracker creation through the admin route for a far-future month: no linked HC Form, blank HC columns, then cleanup | `admin.createTrackerForMonth` · `admin.cleanupTracker` | `tracker create-without-form` | The only journey that creates a tracker: it drives the admin route for a known far-future month and removes it afterwards, so it can assert the no-form shape of what it created (F3Go30-61ln.5). The `copyAndInit` menu wrapper has no journey (F3Go30-53lq) | live (webapp) | built |
 | `inspire-pax-name-live-check` | Inspire entry naming a new PAX: acceptance, each rejection across two months, the sheet formulas' own Complete and Score, and the form | `checkin.bonusAdd` | `bonus inspire-names-a-new-pax` · `bonus inspire-name-counts-in-sheet` | The only journey that needs its own namespace: a PAX can be claimed once and the app has no delete, so it cannot repeat against SIT's own trackers. It alone reads the score back from the sheet's own formulas after a bonus write | live (webapp) | built |
-| `transport-resilience` | Transport failure handling with real `fetch`, real `AbortController`, real timers; failures injected by routing | — | `transport retries-lost-response` · `transport abort-on-timeout` | The **only** network-free spec. Deliberately cannot fail because SIT is having a bad minute — that is the failure mode it defends against | network-free | built |
+| `transport-resilience` | Transport failure handling with real `fetch`, real `AbortController`, real timers; failures injected by routing | — | `transport retries-lost-response` · `transport abort-on-timeout` | Network-free. Deliberately cannot fail because SIT is having a bad minute — that is the failure mode it defends against | network-free | built |
+| `optimistic-checkin` | Optimistic check-in in a real page: paint at the tap, restore on a failed save, resend after a relaunch; every request intercepted | — | — | Network-free. Relaunch and repaint need a real page and `localStorage`; the rules themselves are in `test_client_write_confirm.js` (F3Go30-4zjj) |
 | `dashboard-hedged-read-live-check` | Hedged dashboard reads (first-wins, second-wins, deadline) with a real Apps Script response held or never delivered, real `fetch`/`AbortController`, real Chromium | — | `transport hedged-slow-attempt-wins` · `transport hedged-second-attempt-wins` · `transport hedged-deadline-surfaces-error` | The only journey that lets a REAL SIT response arrive late or never. `transport-resilience` is network-free by definition (synthetic bodies, fake clock) and must not depend on SIT; `static-checkin` is a cross-origin check-in journey with no read-latency fault. Reads only (`checkin.dashboard` is read-only exempt), so it drives no state-modifying entry point | live (webapp) | built |
 | `demo-screenshots` | Demo screenshot capture for `docs/Go30-Demo-Script.md` | — | — | **Not a tier member — a purpose exclusion.** It produces screenshots headed and asserts nothing a regression run needs (plan E3, following GActionSheet's `doc_export_wip` precedent). Stays runnable via `pnpm run demo:screenshots` | excluded | built |
 
@@ -303,7 +304,7 @@ drove, not about the store as a whole.
 - `static-signup` · `static-checkin` · `checkin-advanced-grid` ·
   `checkin-concurrency-live-check` · `scorecard-live-check` ·
   `announcement-splash-live-check` · `tracker-edit-trigger-live-check` ·
-  `tracker-create-without-form-live-check` · `inspire-pax-name-live-check` · `transport-resilience` · `dashboard-hedged-read-live-check` · `demo-screenshots` — **assert none**, explicitly. Each asserts only
+  `tracker-create-without-form-live-check` · `inspire-pax-name-live-check` · `transport-resilience` · `optimistic-checkin` · `dashboard-hedged-read-live-check` · `demo-screenshots` — **assert none**, explicitly. Each asserts only
   about the PAX, day, row or request it drove. The nearest thing the project has to a whole-store
   sweep is `smokeTestNamespace.js` over a provisioned namespace, which is a tool, not a journey.
 
@@ -320,8 +321,8 @@ make judgement calls auditable instead of prose: `ENTRY_POINT_CLASSES` (which of
 classes each entry belongs to) and `ENTRY_POINT_READ_ONLY_EXEMPT` (every route, render or menu
 item deliberately *not* registered, each with the reason it writes nothing).
 
-The registry holds **49** state-modifying entry points, of which **15** carry a charter-journey
-call-site today and **34** are explicitly enumerated as **deferred** (umbrella bead `F3Go30-y8j7`,
+The registry holds **48** state-modifying entry points, of which **15** carry a charter-journey
+call-site today and **33** are explicitly enumerated as **deferred** (umbrella bead `F3Go30-y8j7`,
 partitioned by call-site class into `.1`–`.4`; `.1` — the `cmd=checkin`/`cmd=signup` product
 entry points — closed all five of its entries). Each deferral opens with `[backlog]` (a real gap
 a bead converts) or `[permanent]` (driving it inside a suite run is destructive or meaningless —
@@ -337,7 +338,7 @@ numbers with `node test/contract/entryPointRegistry.js --counts`.
 |---|---|---|---|---|
 | `cmd=checkin` doPost actions | 7 | 6 | 1 | `script/dashboardWebapp.js` — six covered: `identify`, `checkin`, `bonusAdd`, `bonusEdit`, `clientTelemetry`, `siteFeedback` (F3Go30-y8j7.1); `logout` deferred (node-tested only, no charter-journey call-site yet — F3Go30-1pqo.2) |
 | `cmd=signup` doPost actions | 3 | 3 | 0 | `script/WebApp.js` → `script/signupWebapp.js` — all three covered: `identify`, `save`, `feedback` (F3Go30-y8j7.1) |
-| `cmd=admin` doPost actions | 25 | 4 | 21 | `script/WebApp.js` — mostly operator/test tooling; registered because it writes, deferred because it is not product surface. `createTrackerForMonth` and `cleanupTracker` are covered by `tracker-create-without-form-live-check` (F3Go30-61ln.5) |
+| `cmd=admin` doPost actions | 24 | 4 | 20 | `script/WebApp.js` — mostly operator/test tooling; registered because it writes, deferred because it is not product surface. `createTrackerForMonth` and `cleanupTracker` are covered by `tracker-create-without-form-live-check` (F3Go30-61ln.5) |
 | `doGet` / `doPost` routes | 1 | 1 | 0 | `script/WebApp.js` — `doPost` is the single front door (secret gate + entry log); the four `doGet` routes render or read and are exempt |
 | Installable and simple triggers | 7 | 1 | 6 | `handleTrackerEdit_` covered; TeamDB edit (`handleTeamDbEdit_`), auto-generate, minus-one, nag and the two cleanup sweeps deferred |
 | Sheet menu items | 6 | 0 | 6 | `script/onOpen.js` — none covered: `copyAndInit` is a `[backlog]` deferral (F3Go30-53lq; its GAS-editor spec was retired, F3Go30-4x33); the trigger-management items are permanent exemptions |

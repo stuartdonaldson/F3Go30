@@ -49,7 +49,7 @@ function makeResumeHarness_(callApiImpl, opts) {
   var factory = new Function(
     'state', 'SAVED_IDENTITY_TOKEN', 'callApi', 'applyServerConfig_', 'applySignupReminderState_',
     'reconcileWithLocalWrites_', 'applyIdentifySuccess_', 'saveCheckinSnapshot_', 'prefetchDashboard_',
-    'document', 'Date', 'requestGen_',
+    'document', 'Date', 'requestGen_', 'resendPendingCheckins_', 'rollCheckinDays_',
     body + '\nreturn { silentResumeRefresh_: silentResumeRefresh_ };'
   );
   var fns = factory(
@@ -66,7 +66,9 @@ function makeResumeHarness_(callApiImpl, opts) {
     fakeDate,
     // F3Go30-os03 D5: silentResumeRefresh_ now does `++requestGen_` to capture this read's
     // issuedGen — a real (if here test-local) module-level counter, not part of what's under test.
-    0
+    0,
+    function() {}, // F3Go30-4zjj: the resend check the same listener runs (test_client_write_confirm.js)
+    function() {} // and the day roll (tests/playwright/optimistic-checkin.spec.js)
   );
 
   return {
