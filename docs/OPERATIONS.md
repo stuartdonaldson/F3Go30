@@ -416,6 +416,9 @@ node tools/callWebapp.js copyProdTrackerToSit --env sit \
    Responses sheet has one). A sheet missing on the source, or missing on the destination, is
    skipped (logged), not a hard failure; a failure partway through one sheet's columns is reported
    with that sheet's name attached (`Failed copying "<name>" sheet: ...`).
+   Because formula columns are never overlaid, the action then extends the `Tracker` formulas to
+   every data row (4 through the last row), copying from the data row that has the most of them
+   (F3Go30-nxx4). Rows below the source's last row keep their earlier SIT names and data.
 3. Wipes PaxCache and the dependent dashboard caches for the destination sheetId, then runs
    `scanTrackers()` so `TrackerDB`/`PaxDB` metrics reflect the copied data immediately — a
    programmatic sheet copy fires no `onEdit` trigger, so without this the caches would go stale

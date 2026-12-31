@@ -26,6 +26,32 @@ function invalidateFullRosterCachesForSheet_ars_(sheetId) {
 }
 
 /**
+ * Gives every Tracker data row (4 through the last row) the per-row score formulas, taken from the
+ * data row that has the most of them (F3Go30-nxx4). For writers that put names into rows that never
+ * had formulas (copyProdTrackerToSit). Pastes formulas only, into formula columns only.
+ * @param {Sheet} trackerSheet
+ * @returns {{donorRow: ?number, columns: number}} donorRow is null when no data row has a formula.
+ */
+function fillTrackerFormulas_(trackerSheet) {
+  var lastRow = trackerSheet.getLastRow();
+  if (lastRow < 4) return { donorRow: null, columns: 0 };
+  var rows = trackerSheet.getRange(4, 1, lastRow - 3, trackerSheet.getDataRange().getValues()[0].length).getFormulas();
+  var donorIndex = 0;
+  var donorColumns = [];
+  rows.forEach(function(row, r) {
+    var columns = [];
+    row.forEach(function(formula, c) { if (formula) columns.push(c + 1); });
+    if (columns.length > donorColumns.length) { donorIndex = r; donorColumns = columns; }
+  });
+  if (!donorColumns.length) return { donorRow: null, columns: 0 };
+  donorColumns.forEach(function(col) {
+    trackerSheet.getRange(donorIndex + 4, col).copyTo(
+      trackerSheet.getRange(4, col, lastRow - 3, 1), SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+  });
+  return { donorRow: donorIndex + 4, columns: donorColumns.length };
+}
+
+/**
  * Sorts a Tracker sheet's data rows (4+) by column B then column A ascending — the canonical
  * Tracker sort, used by the signup webapp's save path (signupWebapp.js), the admin
  * `renameTeam` action, and callable directly (admin `sortTracker` action, WebApp.js) to re-sort
@@ -86,6 +112,7 @@ function formatRegistrationMonth_(startDate) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    fillTrackerFormulas_,
     sortTrackerSheet_,
     formatRegistrationMonth_
   };

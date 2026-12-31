@@ -32,6 +32,8 @@ var copyTemplateTriggerLifecycleModule_ = gasRequire_('./TrackerTriggerLifecycle
 var ct_syncTrackerTriggersBestEffort_ = copyTemplateTriggerLifecycleModule_.syncTrackerTriggersBestEffort_;
 var copyTemplateSignupWebappModule_ = gasRequire_('./signupWebapp.js', ['getCurrentAndNextMonths_']);
 var ct_getCurrentAndNextMonths_ = copyTemplateSignupWebappModule_.getCurrentAndNextMonths_;
+var copyTemplateTrackerSheetModule_ = gasRequire_('./trackerSheet.js', ['fillTrackerFormulas_']);
+var ct_fillTrackerFormulas_ = copyTemplateTrackerSheetModule_.fillTrackerFormulas_;
 var copyTemplatePaxCacheModule_ = gasRequire_('./PaxCache.js', ['wipePaxCacheAndRelatedCachesForSheet_']);
 var ct_wipePaxCacheAndRelatedCachesForSheet_ = copyTemplatePaxCacheModule_.wipePaxCacheAndRelatedCachesForSheet_;
 var ct_upsertConfigSheetRow_ = copyTemplateUtilitiesModule_.upsertConfigSheetRow_;
@@ -510,6 +512,14 @@ function copyCurrentMonthTrackerDataFromSource_(sourceTemplateId, destinationTem
 			var result = copyTrackerDataSheetValues_(sourceSheet, destinationSheet, logFn);
 			logFn('  Copied "' + step.name + '": ' + result.cols + ' column(s) x ' + result.rows + ' row(s) from source into destination tracker' +
 				(result.skippedFormulaColumns.length ? ' (' + result.skippedFormulaColumns.length + ' formula column(s) left untouched)' : '') + '.');
+			// The overlay never writes a formula column, so names landing below the destination's
+			// formula rows need the formulas extended to them (F3Go30-nxx4).
+			if (step.name === 'Tracker') {
+				var fill = ct_fillTrackerFormulas_(destinationSheet);
+				logFn(fill.donorRow
+					? '  Filled ' + fill.columns + ' Tracker formula column(s) on every data row from row ' + fill.donorRow + '.'
+					: '  ⚠️  No Tracker data row has formulas — none filled.');
+			}
 		} catch (err) {
 			throw new Error('Failed copying "' + step.name + '" sheet: ' + err.message);
 		}
