@@ -6,7 +6,7 @@
  *   npx playwright test tests/playwright/optimistic-checkin.spec.js --project=no_live_session
  */
 const { test, expect } = require('@playwright/test');
-const { startStaticServer_ } = require('./live-check-helpers.js');
+const { startStaticServer_, storedPendingCheckins_: stored } = require('./live-check-helpers.js');
 
 const FAKE_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycb-optimistic-checkin-test/exec';
 
@@ -69,10 +69,6 @@ test.describe('Optimistic check-in (F3Go30-4zjj)', () => {
   });
 
   const url = () => `${origin}/index.html?webapp=${encodeURIComponent(FAKE_WEBAPP_URL)}&cmd=checkin&id=tok-test`;
-  const stored = (page) => page.evaluate(() => Object.keys(localStorage)
-    .filter((k) => k.startsWith('go30PendingCheckins:'))
-    .flatMap((k) => Object.values(JSON.parse(localStorage.getItem(k)).value)));
-
   test('a tap shows at once, and a failed save puts the old value back with the banner', async ({ page }) => {
     let release;
     await backend(page, (route) => new Promise((resolve) => {

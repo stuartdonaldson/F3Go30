@@ -160,4 +160,24 @@ function startStaticServer_(dir) {
   });
 }
 
-module.exports = { dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_ };
+/** The check-ins the page still holds as unconfirmed (go30PendingCheckins, F3Go30-4zjj). */
+function storedPendingCheckins_(page) {
+  return page.evaluate(() => Object.keys(localStorage)
+    .filter((k) => k.startsWith('go30PendingCheckins:'))
+    .flatMap((k) => Object.values(JSON.parse(localStorage.getItem(k)).value)));
+}
+
+/**
+ * Waits until the server has answered for every tap. The page paints at the tap and sends writes
+ * one at a time behind it (F3Go30-4zjj), so the painted state says nothing about the server or
+ * about what has been sent: call this before reading either, and before the page closes. A
+ * rejected write also leaves the list, so the caller still asserts what the server holds.
+ */
+async function waitForCheckinsSaved_(page, timeout = 60000) {
+  const { expect } = require('@playwright/test');
+  await expect.poll(async () => (await storedPendingCheckins_(page)).length,
+    { message: 'taps the server has not confirmed', timeout }).toBe(0);
+  await expect(page.locator('.save-pending')).toHaveCount(0);
+}
+
+module.exports = { storedPendingCheckins_, waitForCheckinsSaved_, dismissAnnouncementIfPresent_, clickThroughAnnouncement_, ensureFixturePaxIdentified_, startStaticServer_ };

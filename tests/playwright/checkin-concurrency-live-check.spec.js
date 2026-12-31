@@ -22,7 +22,7 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { dismissAnnouncementIfPresent_, ensureFixturePaxIdentified_, startStaticServer_ } = require('./live-check-helpers.js');
+const { dismissAnnouncementIfPresent_, ensureFixturePaxIdentified_, startStaticServer_, waitForCheckinsSaved_ } = require('./live-check-helpers.js');
 
 const ROOT = path.resolve(__dirname, '../..');
 const DEMO_PAX = { f3Name: 'NoSadClown', email: 'nosadclown@example.com' };
@@ -168,6 +168,9 @@ test.describe('Cross-day checkin burst: global concurrency cap + no stuck "Savin
       const states = await page.evaluate((ids) => ids.map((id) => document.getElementById(id).disabled), ALL_DAY_BTN_IDS_);
       return states.some(Boolean);
     }, { timeout: LIVE_ROUND_TRIP_MS * 4 }).toBe(false);
+
+    // Buttons stay enabled while writes are queued (F3Go30-4zjj): wait for the server's answers.
+    await waitForCheckinsSaved_(page, LIVE_ROUND_TRIP_MS * 4);
 
     // F3Go30-5c2a.4: the cap must have held — never more than one checkin write in flight at once.
     expect(maxObservedConcurrency).toBeLessThanOrEqual(1);
