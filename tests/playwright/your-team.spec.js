@@ -29,7 +29,7 @@ async function openTeam(page, { contactsAvailable = true, boardAvailable = true,
     const replies = {
       identify: {
         ok: true, matched: true, f3Name: 'Viewer', email: 'viewer@example.test', team: teamName,
-        monthLabel: 'January 2026', identityToken: 'fixture-session', yesterdayAvailable: true,
+        monthLabel: 'January 2026', goals: { who: 'Fixture goal' }, identityToken: 'fixture-session', yesterdayAvailable: true,
       },
       dashboard: boardAvailable ? board : { ok: false, error: 'unavailable' },
       teamContacts: contactsAvailable ? {
@@ -64,7 +64,7 @@ test('a teammate can see four check-in days and open text links without toggling
   const team = page.getByRole('region', { name: 'Your Team' });
   const toggle = team.getByRole('button', { name: 'Your Team' });
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#advancedToggleBtn + #yourTeam:last-child')).toHaveCount(1);
+  await expect(page.locator('.nav-row + #yourTeam:last-child')).toHaveCount(1);
   await expect(team.locator('li')).toHaveCount(4);
   const [first, second, third] = await team.locator('li').evaluateAll(tiles => tiles.map(tile => {
     const { x, y } = tile.getBoundingClientRect();
@@ -95,6 +95,15 @@ test('a teammate can see four check-in days and open text links without toggling
   await page.reload();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(alpha).toBeHidden();
+});
+
+test('Your Goals reopens the way it was left', async ({ page }) => {
+  await openTeam(page);
+  const label = page.locator('#goalsToggleLabel');
+  await expect(label).toHaveAttribute('aria-expanded', 'false');
+  await label.click();
+  await page.reload();
+  await expect(label).toHaveAttribute('aria-expanded', 'true');
 });
 
 for (const members of [[], [{ name: 'Alpha', phone: '+12025550101' }]]) {

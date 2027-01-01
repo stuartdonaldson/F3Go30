@@ -353,7 +353,7 @@ A4: An automatic navigation the flow depends on (the tokened check-in URL, or th
     redirect from an old GAS bookmark) is blocked by the browser → a manual link/button is shown
     instead, carrying the same target URL. Does not apply to the sign-up hand-off in A1, which is
     a step change within one page and involves no navigation
-A5: PAX taps "Show month calendar" instead of using TODAY/YESTERDAY → a full-month calendar
+A5: PAX taps "Month" instead of using TODAY/YESTERDAY → a full-month calendar
     replaces the TODAY/YESTERDAY blocks; tapping any day opens a single selection panel offering
     Hit/Miss/No-Check-in/Failed for that day. Hit/Miss/No-Check-in can be set for any day, past or
     future (e.g. pre-marking a planned-absence day); Failed can only be set once that day is

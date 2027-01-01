@@ -212,6 +212,29 @@
   .your-team-text { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; margin-left: auto; color: var(--brand); text-decoration: none; }
   .your-team-text svg { width: 17px; height: 17px; }
   .your-team-text[aria-disabled="true"] { color: var(--text-muted); opacity: .6; cursor: not-allowed; }
+  /* Check-in on phones: every row of height pushes the buttons and the team below the fold. */
+  .day-head { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+  .day-head .checkin-section-label { flex: none; white-space: nowrap; margin: 0; font-size: 13px; letter-spacing: .1em; }
+  .day-date { font-size: 12px; letter-spacing: 0; font-weight: normal; text-transform: none; color: var(--text-muted); }
+  .day-head .checkin-status { flex: 1; margin: 0; font-size: 13px; line-height: 16px; text-align: right; }
+  #checkinTodayBlock .checkin-row, #yesterdayBlock .checkin-row { gap: 8px; margin-bottom: 4px; }
+  #checkinTodayBlock .checkin-btn, #yesterdayBlock .checkin-btn { padding: 0 2px; height: 50px; font-size: 15px; white-space: nowrap; }
+  #step-checkin .card-head-row { margin-bottom: 6px; }
+  #step-checkin .card-head-row h2 { font-size: 18px; }
+  #notYouLink { white-space: nowrap; }
+  #step-checkin .warning-text { font-size: 14px; margin: 0 0 8px; padding: 6px 10px; }
+  .note-row { display: flex; align-items: center; gap: 10px; }
+  .note-row.hidden { display: none; }
+  .note-row > span { flex: 1; }
+  .note-row .note-action { flex: none; width: auto; margin: 0; padding: 8px 4px; border: 0; background: none; font: inherit; font-weight: bold; color: var(--link); text-decoration: none; cursor: pointer; }
+  #goalsReminder { margin-top: 2px; }
+  #goalsReminder .goals-toggle-label { margin: 0; min-height: 36px; }
+  .nav-row { display: flex; gap: 8px; margin-top: 12px; }
+  .nav-row button { margin: 0; padding: 0 8px; height: 46px; font-size: 16px; white-space: nowrap; }
+  .nav-row .primary { flex: 3; }
+  .nav-row .secondary { flex: 2; border: 2px solid var(--border); color: var(--brand); }
+  #yourTeam .checkin-section-label { margin: 0; }
+  #yourTeam .your-team-head { margin-bottom: 4px; }
   .goals-reminder-row { font-size: 15px; line-height: 1.4; margin: 3px 0; }
   .goals-reminder-row strong { color: var(--brand); }
   .error-text { font-size: 16px; color: var(--danger); margin-bottom: 8px; }
@@ -424,7 +447,8 @@
   .card-head-row h2 { margin: 0; white-space: nowrap; }
   .btn-inline { width: auto; margin: 0; padding: 8px 14px; flex-shrink: 0; }
   @media (max-width: 480px) {
-    .header { padding: 12px; }
+    .header { padding: 8px 12px; }
+    #step-checkin.card { margin-top: 8px; padding: 12px 14px; }
     .stats-row { gap: 8px; margin-top: 18px; }
     .stat-card { padding: 10px; }
     .stat-label { font-size: 12px; margin-bottom: 4px; }
@@ -841,7 +865,7 @@
           </p>
           <p class="muted" style="text-align:left;">
             Each day of your Go30 month, tap <strong>I Hit it!</strong> or <strong>Missed it</strong>
-            there, then tap <strong>Continue to Dashboard</strong> to see your streak and progress.
+            there, then tap <strong>Dashboard</strong> to see your streak and progress.
           </p>
           <p class="muted" id="suDoneNotYetNote" style="text-align:left;font-size:14px;color:var(--text-faint);">
             Signed up for a month that hasn't started yet? The link works now &mdash; it just won't
@@ -890,21 +914,21 @@
         <h2 id="checkinHeading">Welcome back!</h2>
         <a id="notYouLink" href="#" target="_top" class="bonus-edit-btn">Not you?</a>
       </div>
-      <p class="muted" id="checkinSub"></p>
       <div id="emailMismatchNote" class="warning-text hidden"></div>
 
-      <div id="bookmarkHereNote" class="hidden warning-text">
-        This is your personal check-in page — use your browser's Share or menu button to
-        bookmark it or Add to Home Screen so you can get back here without typing your name.
-        <a href="how-it-works.html#save-to-home-screen" target="_blank" rel="noopener">Step-by-step instructions</a>.
-        <button id="bookmarkHereDismiss" type="button" style="background:none;border:none;color:#8a6d00;text-decoration:underline;cursor:pointer;font-size:12px;padding:0;margin-left:4px;">Got it</button>
+      <div id="bookmarkHereNote" class="hidden warning-text note-row">
+        <span>Add this page to your Home Screen.</span>
+        <a class="note-action" href="how-it-works.html#save-to-home-screen" target="_blank" rel="noopener">How</a>
+        <button id="bookmarkHereDismiss" type="button" class="note-action">Got it</button>
       </div>
 
       <div id="goalsReminder" class="hidden"></div>
 
       <div id="checkinTodayBlock">
-        <div class="checkin-section-label">TODAY</div>
-        <div class="checkin-status" id="todayStatusNote"></div>
+        <div class="day-head">
+          <div class="checkin-section-label">TODAY <span class="day-date" id="todayDate"></span></div>
+          <div class="checkin-status" id="todayStatusNote"></div>
+        </div>
         <div class="checkin-row">
           <button class="checkin-btn yes" id="todayYesBtn">&#10003; I Hit it!</button>
           <button class="checkin-btn no" id="todayNoBtn">&#10007; Missed it</button>
@@ -913,8 +937,10 @@
       </div>
 
       <div id="yesterdayBlock" class="hidden">
-        <div class="checkin-section-label">YESTERDAY</div>
-        <div class="checkin-status" id="yesterdayStatusNote"></div>
+        <div class="day-head">
+          <div class="checkin-section-label">YESTERDAY <span class="day-date" id="yesterdayDate"></span></div>
+          <div class="checkin-status" id="yesterdayStatusNote"></div>
+        </div>
         <div class="checkin-row">
           <button class="checkin-btn yes" id="yesterdayYesBtn">&#10003; I Hit it!</button>
           <button class="checkin-btn no" id="yesterdayNoBtn">&#10007; Missed it</button>
@@ -946,14 +972,16 @@
         </div>
       </div>
 
-      <div id="nextMonthNote" class="warning-text hidden">
+      <div id="nextMonthNote" class="warning-text note-row hidden" style="margin-top:10px;">
         <span id="nextMonthNoteText"></span>
-        <button class="secondary" id="nextMonthSignupBtn" style="margin-top:8px;padding:8px;">Sign up for next month &rarr;</button>
+        <button type="button" class="note-action" id="nextMonthSignupBtn">Sign up &rarr;</button>
       </div>
 
-      <button class="primary" id="dashboardBtn" style="margin-top:14px;">Continue to Dashboard &rarr;</button>
-      <button class="secondary" id="advancedToggleBtn" style="margin-top:6px;">Show month calendar &#9662;</button>
-      <section id="yourTeam" class="hidden" style="margin-top:14px;" aria-labelledby="yourTeamToggle">
+      <div class="nav-row">
+        <button class="primary" id="dashboardBtn">Dashboard &rarr;</button>
+        <button class="secondary" id="advancedToggleBtn">Month &#9662;</button>
+      </div>
+      <section id="yourTeam" class="hidden" style="margin-top:10px;" aria-labelledby="yourTeamToggle">
         <div class="your-team-head">
           <button type="button" id="yourTeamToggle" class="checkin-section-label goals-toggle-label your-team-toggle" aria-expanded="true" aria-controls="yourTeamBody">
             Your Team <span class="goals-toggle-icon" aria-hidden="true">&#9650;</span>
@@ -3266,7 +3294,6 @@
     }
     updateHeaderIdentity_(res.f3Name, res.team, res.monthLabel);
     $('checkinHeading').textContent = (res.firstUse ? 'Welcome, ' : 'Welcome back, ') + res.f3Name + '!';
-    $('checkinSub').textContent = res.monthLabel + ' — How did you do on your commitment for today?';
     renderGoalsReminder_(res.goals);
 
     // F3Go30-os03 D1/D3: identify's own monthGrid is this PAX's day facts for ITS OWN month —
@@ -3284,6 +3311,7 @@
     state.yesterdayAvailable = !!res.yesterdayAvailable;
     state.todayIso = isoDate_(todayD);
     state.yesterdayIso = isoDate_(dayBefore_(todayD));
+    renderDayDates_(todayD);
     rollCheckinDays_(true); // status from the grid: the server's day may not be this phone's
     // Month-to-month navigation (F3Go30-k5fn.2): always take the freshest available/registered
     // lists from the server, but only reset which month the calendar is parked on on a genuine
@@ -3301,7 +3329,7 @@
       state.advancedOpen = false;
       $('checkinTodayBlock').classList.remove('hidden');
       $('advancedGrid').classList.add('hidden');
-      $('advancedToggleBtn').textContent = 'Show month calendar ▾';
+      $('advancedToggleBtn').textContent = 'Month ▾';
     } else if (state.advancedOpen) {
       // The month calendar was already open (painted from the snapshot) when this live response
       // landed — re-render it in place with the reconciled data instead of closing it.
@@ -3319,7 +3347,7 @@
     }
     $('emailMismatchNote').textContent = "Note: this email doesn't match what we have on file for " + res.f3Name + ', but we found your check-in.';
     $('emailMismatchNote').classList.toggle('hidden', !res.emailMismatch);
-    $('nextMonthNoteText').textContent = "You're not signed up for " + res.nextMonthLabel + ' yet — verify or update your goals before the month starts.';
+    $('nextMonthNoteText').textContent = 'Not signed up for ' + res.nextMonthLabel + ' yet.';
     $('nextMonthNote').classList.toggle('hidden', res.nextMonthRegistered !== false);
     $('bookmarkHereNote').classList.toggle('hidden', !res.firstUse);
     state.checkinReady = true;
@@ -3566,7 +3594,19 @@
 
   // Collapsed by default on the checkin page (self) — persists across re-renders within the
   // session so re-loading the checkin step doesn't fight a choice the PAX just made.
-  var goalsSelfOpen_ = false;
+  var GOALS_OPEN_KEY_ = 'go30GoalsOpen:v1';
+  var goalsSelfOpen_ = readFoldOpen_(GOALS_OPEN_KEY_, false);
+
+  function readFoldOpen_(key, fallback) {
+    try {
+      var stored = localStorage.getItem(key);
+      return stored === null ? fallback : stored === 'true';
+    } catch (e) { return fallback; }
+  }
+
+  function writeFoldOpen_(key, open) {
+    try { localStorage.setItem(key, String(open)); } catch (e) { /* not fatal */ }
+  }
 
   function renderGoalsReminder_(goals) {
     var el = $('goalsReminder');
@@ -3586,7 +3626,8 @@
     // Re-bound on every render — innerHTML above replaces these elements each time.
     $('goalsEditBtn').addEventListener('click', function() { openSignup_('current'); });
     wireGoalsToggle_('goalsToggleLabel', 'goalsReminderBox',
-      function() { return goalsSelfOpen_; }, function(v) { goalsSelfOpen_ = v; });
+      function() { return goalsSelfOpen_; },
+      function(v) { goalsSelfOpen_ = v; writeFoldOpen_(GOALS_OPEN_KEY_, v); });
   }
 
   // Open by default in the pax-detail popup — reset to true each time openPaxDetail_ opens a
@@ -4422,7 +4463,7 @@
     $('checkinTodayBlock').classList.toggle('hidden', state.advancedOpen);
     $('yesterdayBlock').classList.toggle('hidden', state.advancedOpen || !state.yesterdayAvailable);
     $('advancedGrid').classList.toggle('hidden', !state.advancedOpen);
-    this.textContent = state.advancedOpen ? 'Hide month calendar ▴' : 'Show month calendar ▾';
+    this.textContent = state.advancedOpen ? 'Month ▴' : 'Month ▾';
     if (state.advancedOpen) {
       if (!state.registeredMonthsKnown) {
         renderCalAwaitingLists_(); // F3Go30-bsfh: the live identify re-renders it with real lists
@@ -5649,12 +5690,12 @@
   }
 
   function initYourTeam_() {
-    try { setYourTeamOpen_(localStorage.getItem(YOUR_TEAM_OPEN_KEY_) !== 'false'); } catch (e) { /* default open */ }
+    setYourTeamOpen_(readFoldOpen_(YOUR_TEAM_OPEN_KEY_, true));
     $('yourTeamText').innerHTML = TEAM_TEXT_ICON_;
     $('yourTeamToggle').addEventListener('click', function() {
       var open = this.getAttribute('aria-expanded') !== 'true';
       setYourTeamOpen_(open);
-      try { localStorage.setItem(YOUR_TEAM_OPEN_KEY_, String(open)); } catch (e) { /* not fatal */ }
+      writeFoldOpen_(YOUR_TEAM_OPEN_KEY_, open);
     });
   }
 
@@ -5863,6 +5904,11 @@
     return CONTEXT_DATE_ ? parseIsoDate_(CONTEXT_DATE_) : new Date();
   }
   function contextTodayIso_() { return isoDate_(contextToday_()); }
+
+  function renderDayDates_(todayD) {
+    $('todayDate').textContent = formatNavDate_(todayD);
+    $('yesterdayDate').textContent = formatNavDate_(dayBefore_(todayD));
+  }
 
   function formatNavDate_(d) {
     return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
