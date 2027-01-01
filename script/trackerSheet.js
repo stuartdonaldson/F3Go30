@@ -35,7 +35,7 @@ function invalidateFullRosterCachesForSheet_ars_(sheetId) {
 function fillTrackerFormulas_(trackerSheet) {
   var lastRow = trackerSheet.getLastRow();
   if (lastRow < 4) return { donorRow: null, columns: 0 };
-  var rows = trackerSheet.getRange(4, 1, lastRow - 3, trackerSheet.getDataRange().getValues()[0].length).getFormulas();
+  var rows = trackerSheet.getRange(4, 1, lastRow - 3, trackerSheet.getLastColumn()).getFormulas();
   var donorIndex = 0;
   var donorColumns = [];
   rows.forEach(function(row, r) {
@@ -45,6 +45,8 @@ function fillTrackerFormulas_(trackerSheet) {
   });
   if (!donorColumns.length) return { donorRow: null, columns: 0 };
   donorColumns.forEach(function(col) {
+    // A one-cell source repeats down the whole target range (confirmed live on SIT), although
+    // Google's reference suggests otherwise.
     trackerSheet.getRange(donorIndex + 4, col).copyTo(
       trackerSheet.getRange(4, col, lastRow - 3, 1), SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
   });

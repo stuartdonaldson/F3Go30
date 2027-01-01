@@ -106,6 +106,7 @@ assert.throws(
 // overlaid, so those rows would otherwise get none). Runs the real copy against grid-backed sheets.
 (function() {
   function makeSheet(cells) { // cells[r][c]: value, or a string starting '=' for a formula
+    cells = cells.map(function(r) { return r.slice(); });
     function range(row, col, numRows, numCols) {
       numRows = numRows || 1; numCols = numCols || 1;
       function read(fn) {
@@ -143,6 +144,7 @@ assert.throws(
       cells: cells,
       getRange: range,
       getLastRow: function() { return cells.length; },
+      getLastColumn: function() { return cells[0].length; },
       getDataRange: function() { return range(1, 1, cells.length, cells[0].length); }
     };
   }
