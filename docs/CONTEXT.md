@@ -346,7 +346,9 @@ A1: F3 Name + Email match a PAX known to a prior month's sign-up (found in the h
 A2: PAX taps "Dashboard" without checking in → dashboard loads without writing any check-in value
 A2a: PAX opens **Your Team** on check-in to see the current roster's last four daily statuses.
      Tapping a teammate's text icon opens the device's messaging app without sending a message.
-     A compatible device can also open a group composer from the section header.
+     A compatible device can also open a group composer from the section header. Tapping a
+     teammate opens their dashboard view. On days 1-4, last month's teammates who have not signed
+     up are listed too; in the last 5 days, teammates signed up for next month are marked.
 A3: Target Tracker cell is a formula (unexpected sheet layout) → write is refused; check-in
     is not recorded and the client shows the error banner
 A4: An automatic navigation the flow depends on (the tokened check-in URL, or the legacy-link

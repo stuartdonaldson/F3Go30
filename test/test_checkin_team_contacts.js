@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { resolveLocalCheckinSession_ } = require('../script/CheckinSessions.js');
 const { resolveTemplateSpreadsheet_, resolveContextDate_, resolveTrackerForContextDate } = require('../script/go30tools.js');
-const { handleCheckinTeamContacts_, selectCheckinTeamContacts_, checkinTeamYesterdayEligible_ } = require('../script/dashboardWebapp.js');
+const { handleCheckinTeamContacts_, selectCheckinTeamContacts_, checkinTeamYesterdayEligible_,
+  selectTeamNotSignedUp_, selectNotSignedUpContacts_ } = require('../script/dashboardWebapp.js');
 const { formatRegistrationMonth_ } = require('../script/trackerSheet.js');
 const responseHeaders = ['F3 Name', 'Email Address', 'Cell Phone Number', 'Are you currently participating in Go30?', 'Team',
   'Other team name', 'WHO do you ultimately want to become?', 'WHAT is your Go30 Challenge?',
@@ -108,5 +109,38 @@ test('a valid session reads only its current team, ignoring caller-supplied iden
     });
   } finally {
     for (const key of ['SpreadsheetApp', 'resolveContextDate_', 'resolveTrackerForContextDate', 'formatRegistrationMonth_']) delete global[key];
+  }
+});
+
+test('last month teammates are those absent from this month by name, whatever their email', () => {
+  const prior = [['Pogo-x', 'Crucible'], ['Pogo-x', 'Crucible'], ['Moved', 'crucible '], ['Back', 'Crucible'],
+    ['', 'Crucible'], ['Elsewhere', 'Other']];
+  const current = [['Pogo', 'Crucible'], [' back ', 'Crucible'], ['Moved', 'Other']];
+  assert.deepEqual(selectTeamNotSignedUp_(prior, current, 'crucible'), ['Pogo-x']);
+});
+
+test('numbers for unsigned teammates go only to a viewer who was on that team last month', () => {
+  const columns = { F3_NAME: 0, EMAIL: 1, PHONE: 2, TEAM: 3, PARTICIPATION: 4 };
+  const headers = ['F3 Name', 'Email Address', 'Cell Phone Number', 'Team', 'Are you currently participating in Go30?'];
+  const rows = [
+    ['OldViewerName', 'viewer@example.test', '2025550100', 'Crucible'],
+    ['Pogo-x', 'viewer@example.test', '2025550101', 'Crucible'],
+    ['Removed', 'r@example.test', '2025550102', 'Crucible', 'DELETED'],
+    ['Twice', 'a@example.test', '2025550103', 'Crucible'],
+    ['Twice', 'b@example.test', '2025550104', 'Crucible'],
+    ['Left', 'l@example.test', '2025550105', 'Other'],
+  ];
+  const names = ['Pogo-x', 'Removed', 'Twice', 'Left'];
+  const select = email => selectNotSignedUpContacts_(names, rows, columns, headers, 'crucible', email);
+  assert.deepEqual(select('viewer@example.test'), [{ name: 'Pogo-x', phone: '2025550101' }]);
+  assert.deepEqual(select('newcomer@example.test'), []);
+});
+
+test('PROD hands out no numbers', () => {
+  global.APP_DEPLOY_TARGET = 'TEMPLATE';
+  try {
+    assert.deepEqual(handleCheckinTeamContacts_({}, { token: 'session' }), { ok: false, error: 'team_contacts_unavailable' });
+  } finally {
+    delete global.APP_DEPLOY_TARGET;
   }
 });

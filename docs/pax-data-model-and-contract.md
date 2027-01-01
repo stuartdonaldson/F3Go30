@@ -111,6 +111,7 @@ for a strictly-past date — a defense-in-depth check mirrored from the client's
     teamPriorDays?: { normalizedName: [[dateISO, value], ...] },
     teamYesterdayEligibility?: { date: dateISO, names: [normalizedName, ...] },
     soloTeam?: true,                          // viewer is on SOLO (no team): no Your Team panel
+    teamNotSignedUp?: { through: dateISO, names: [name, ...] },  // days 1-4, with includeTeamDates
     paxBoard: [ { team, members: [paxRow, ...] }, ... ]  // whole-roster board, grouped by team
   }
 
@@ -141,14 +142,18 @@ windowed prior-month tail) that the team-tile rows never receive. This is the ro
 
 ```
 → { action: 'teamContacts', token, ns?, contextDate? }
-← { ok: true, monthKey, team, members: [{ name, phone, excludeFromGroup? }, ...] }
+← { ok: true, monthKey, team, members: [{ name, phone, excludeFromGroup? }, ...],
+    notSignedUp?: [{ name, phone }, ...] }   // days 1-4
   or { ok: false, error: 'team_contacts_unavailable' }
 ```
 
 Requires a non-stale session from the resolved spreadsheet and an email match against its
 current tracker registration. Returns usable phone numbers only for other active members
 of that team. `excludeFromGroup` marks a number shared with the viewer. The check-in page
-keeps the response in memory, not in the dashboard cache.
+keeps the response in memory, not in the dashboard cache. `notSignedUp` covers last month's
+teammates (matched by F3 name) who are not on this month's Tracker, and is filled only for a
+viewer whose session email was on that team last month. PROD always answers
+`team_contacts_unavailable`.
 
 #### `monthGrid` request → response
 

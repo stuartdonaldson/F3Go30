@@ -496,7 +496,8 @@ function adminInvalidateAllCache_(payload, e) {
     // deployment's own PropertiesService/CacheService store, never in a namespace copy.
     var trackerState = _readTrackerDbRowsBySheetId_(SpreadsheetApp.getActiveSpreadsheet());
     var sheetIds = Object.keys(trackerState.bySheetId);
-    var layoutKeys = sheetIds.map(trackerLayoutCacheKey_).concat(sheetIds.map(responsesLayoutCacheKey_));
+    var layoutKeys = sheetIds.map(trackerLayoutCacheKey_).concat(sheetIds.map(responsesLayoutCacheKey_),
+      sheetIds.map(trackerValuesCacheKey_), sheetIds.map(responsesValuesCacheKey_));
     if (layoutKeys.length) {
       CacheService.getScriptCache().removeAll(layoutKeys);
       layoutCleared = layoutKeys.length;

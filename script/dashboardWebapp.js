@@ -476,8 +476,64 @@ function selectCheckinTeamContacts_(roster, responses, columns, headers, session
   return { team: team, members: members };
 }
 
+// How long into a new month last month's unsigned teammates stay listed.
+var TEAM_NOT_SIGNED_UP_DAYS_ = 4;
+
+/** Names on last month's Tracker under `team` that are nowhere on this month's. Matched by F3 name
+ * only: the same email can appear under two names. */
+function selectTeamNotSignedUp_(priorRows, currentRows, team) {
+  var norm = paxCacheNormalizeName_dw_;
+  var seen = new Set(currentRows.map(function(row) { return norm(row[TRACKER_NAME_COL_]); }));
+  var wanted = norm(team);
+  var names = [];
+  priorRows.forEach(function(row) {
+    var name = norm(row[TRACKER_NAME_COL_]);
+    if (!name || seen.has(name) || norm(row[TRACKER_TEAM_COL_]) !== wanted) return;
+    seen.add(name);
+    names.push(String(row[TRACKER_NAME_COL_]).trim());
+  });
+  return names.sort(function(a, b) { return a.localeCompare(b); });
+}
+
+/** Used by both the dashboard and teamContacts so the listed names and the numbers cannot disagree.
+ * Null outside the window or when the previous calendar month cannot be read. */
+function resolveTeamNotSignedUp_(monthInfo, spreadsheet, currentRows, team, date) {
+  var day = date.getDate();
+  if (day > TEAM_NOT_SIGNED_UP_DAYS_ || !monthInfo || !monthInfo.startDate ||
+      _dashboardIsoDate_(new Date(monthInfo.startDate)).slice(0, 7) !== _dashboardIsoDate_(date).slice(0, 7)) return null;
+  var prior = getPriorMonthTailContext_(monthInfo, spreadsheet);
+  var previousMonth = new Date(date.getFullYear(), date.getMonth() - 1, 1);
+  if (!prior || prior.monthKey !== _dashboardIsoDate_(previousMonth).slice(0, 7)) return null;
+  var rows = getPriorMonthRosterRows_(prior);
+  if (!rows) return null;
+  return { names: selectTeamNotSignedUp_(rows, currentRows, team), priorSheetId: prior.sheetId };
+}
+
+/** Numbers for the listed people, and only to a viewer whose session email was on that same team
+ * last month. */
+function selectNotSignedUpContacts_(names, responses, columns, headers, team, email) {
+  var norm = paxCacheNormalizeName_dw_;
+  var wanted = norm(team);
+  var sessionEmail = norm(email);
+  var live = responses.filter(function(row) { return !signupRowIsDeleted_dw_(row, columns); });
+  var viewerWasThere = !!sessionEmail && live.some(function(row) {
+    return norm(row[columns.TEAM]) === wanted &&
+      norm(teamResponseUtils_dw_.getResponseEmailValue_(row, columns, headers)) === sessionEmail;
+  });
+  if (!viewerWasThere) return [];
+  return names.reduce(function(found, name) {
+    var rows = live.filter(function(row) { return norm(row[columns.F3_NAME]) === norm(name); });
+    var phone = rows.length === 1 && norm(rows[0][columns.TEAM]) === wanted
+      ? normalizeTeamSmsNumber_(rows[0][columns.PHONE]) : '';
+    if (phone) found.push({ name: name, phone: phone });
+    return found;
+  }, []);
+}
+
 function handleCheckinTeamContacts_(spreadsheet, payload) {
   var unavailable = { ok: false, error: 'team_contacts_unavailable' };
+  // No numbers leave PROD until PAX can consent to it (item A on F3Go30-xomn).
+  if (typeof APP_DEPLOY_TARGET !== 'undefined' && APP_DEPLOY_TARGET === 'TEMPLATE') return unavailable;
   var session = spreadsheet && typeof payload.token === 'string'
     ? resolveLocalCheckinSession_dw_(spreadsheet, payload.token) : null;
   if (!session) return unavailable;
@@ -494,7 +550,19 @@ function handleCheckinTeamContacts_(spreadsheet, payload) {
   var columns = teamResponseUtils_dw_.resolveResponseColumns(headers);
   var roster = tracker.getRange(4, 1, tracker.getLastRow() - 3, TRACKER_TEAM_COL_ + 1).getValues();
   var contacts = selectCheckinTeamContacts_(roster, rows, columns, headers, session);
-  return contacts ? { ok: true, monthKey: monthKey, team: contacts.team, members: contacts.members } : unavailable;
+  if (!contacts) return unavailable;
+  var result = { ok: true, monthKey: monthKey, team: contacts.team, members: contacts.members };
+  try {
+    var missing = resolveTeamNotSignedUp_(month, spreadsheet, roster, contacts.team, today);
+    var priorResponses = missing && missing.names.length ? getResponsesRowsCached_(missing.priorSheetId) : null;
+    if (priorResponses) {
+      result.notSignedUp = selectNotSignedUpContacts_(missing.names, priorResponses.rows,
+        priorResponses.layout.columns, priorResponses.layout.headers, contacts.team, session.email);
+    }
+  } catch (e) {
+    GasLogger.log('checkinWebapp.teamNotSignedUp.error', { error: String(e && e.message || e) });
+  }
+  return result;
 }
 
 function checkinTeamYesterdayEligible_(responses, dateIso, names) {
@@ -575,7 +643,7 @@ if (typeof module !== 'undefined' && module.exports) {
 var dashboardWebappIdentityModule_ = gasRequire_('./dashboardIdentity.js', [
   'buildTrackerValuesFromPaxCache_', 'resolveCheckinIdentityLean_', 'resolveCheckinIdentity_',
   'resolveDashboardMonth_', 'buildMonthNavigationPayload_dw_', 'readPaxMonthsByName_', 'getPriorMonthTailValues_',
-  'getPriorMonthTailContext_', 'resetPriorMonthTailContextMemo_', 'readResponsesRosterNames_', 'priorMonthTailStatsForLog_',
+  'getPriorMonthTailContext_', 'getPriorMonthRosterRows_', 'getResponsesRowsCached_', 'resetPriorMonthTailContextMemo_', 'readResponsesRosterNames_', 'priorMonthTailStatsForLog_',
   'buildRosterFromTrackerValues_', 'warmTrackerMonthIntoPaxCache_',
   'reloadPaxCacheForCurrentAndPriorMonth_', 'resolveCheckinIdentityFull_',
   'buildResolvedContextHandle_', 'monthInfoFromHandle_', 'resolveLeanIdentityFromHandle_',
@@ -592,6 +660,8 @@ var buildMonthNavigationPayload_dw_ = dashboardWebappIdentityModule_.buildMonthN
 var readPaxMonthsByName_dw_ = dashboardWebappIdentityModule_.readPaxMonthsByName_;
 var getPriorMonthTailValues_ = dashboardWebappIdentityModule_.getPriorMonthTailValues_;
 var getPriorMonthTailContext_ = dashboardWebappIdentityModule_.getPriorMonthTailContext_;
+var getPriorMonthRosterRows_ = dashboardWebappIdentityModule_.getPriorMonthRosterRows_;
+var getResponsesRowsCached_ = dashboardWebappIdentityModule_.getResponsesRowsCached_;
 var readResponsesRosterNames_ = dashboardWebappIdentityModule_.readResponsesRosterNames_;
 var resetPriorMonthTailContextMemo_ = dashboardWebappIdentityModule_.resetPriorMonthTailContextMemo_;
 var priorMonthTailStatsForLog_ = dashboardWebappIdentityModule_.priorMonthTailStatsForLog_;
@@ -1769,6 +1839,16 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
     // The client hides Your Team on this flag, so the solo rule lives in teamRoster.js only.
     if (userTeam && teamRosterRules_dw_.isSoloTeam_(userTeam)) result.soloTeam = true;
     if (payload.includeTeamDates === true && userTeam && !result.soloTeam) {
+      try {
+        var missing = resolveTeamNotSignedUp_(monthInfo, templateSpreadsheet, identity.trackerValues, userTeam, viewDate);
+        if (missing) {
+          var through = new Date(viewDate.getFullYear(), viewDate.getMonth(), TEAM_NOT_SIGNED_UP_DAYS_);
+          result.teamNotSignedUp = { through: _dashboardIsoDate_(through), names: missing.names };
+          GasLogger.log('checkinWebapp.teamNotSignedUp', { count: missing.names.length });
+        }
+      } catch (e) {
+        GasLogger.log('checkinWebapp.teamNotSignedUp.error', { error: String(e && e.message || e) });
+      }
       var teamPriorDays = Object.create(null);
       var yesterday = new Date(viewDate);
       yesterday.setDate(yesterday.getDate() - 1);
@@ -2084,6 +2164,8 @@ if (typeof module !== 'undefined' && module.exports) {
     handleCheckinTeamContacts_,
     selectCheckinTeamContacts_,
     checkinTeamYesterdayEligible_,
+    selectTeamNotSignedUp_: selectTeamNotSignedUp_,
+    selectNotSignedUpContacts_: selectNotSignedUpContacts_,
     paxHistoryScopeId_dw_: paxHistoryScopeId_dw_,
     handleBonusAdd_: handleBonusAdd_,
     handleBonusEdit_: handleBonusEdit_,

@@ -6,7 +6,7 @@ const { readStaticPage_, extractFunction_ } = require('./helpers/staticPageExtra
 
 function load_() {
   var src = readStaticPage_();
-  var body = extractFunction_(src, 'signedUpIconHtml_') + '\n' +
+  var body = extractFunction_(src, 'personIconHtml_') + '\n' + extractFunction_(src, 'signedUpIconHtml_') + '\n' +
     "function escapeHtml_(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }\n" +
     extractFunction_(src, 'boardNameHtml_') + '\nreturn { boardNameHtml_: boardNameHtml_ };';
   return new Function(body)();

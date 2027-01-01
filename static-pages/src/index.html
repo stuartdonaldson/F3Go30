@@ -208,6 +208,7 @@
   .your-team-tile { gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
   .your-team-name { appearance: none; background: none; border: 0; margin: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; flex: 1 1 3em; width: auto; min-width: 0; overflow-wrap: anywhere; }
   .your-team-strip { display: inline-flex; align-items: center; gap: 4px; }
+  .your-team-unsigned { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--warn-fg); }
   .your-team-strip .day-mini-bar { flex: none; margin: 0; }
   .your-team-text { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; margin-left: auto; color: var(--brand); text-decoration: none; }
   .your-team-text svg { width: 17px; height: 17px; }
@@ -5462,12 +5463,17 @@
 
   var CHECKIN_STATUS_RING_BG_ = { warning: '#fdf1c9', urgent: '#f8d6d3' };
 
-  function signedUpIconHtml_(member) {
-    if (!member || !member.nextMonthSignedUp) return '';
+  /** The "person" icon with a badge. A `label` makes it an image with that name; without one it is
+   * decoration beside visible text. */
+  function personIconHtml_(badgePath, label) {
     return '<svg class="su-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
-      'stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Signed up for next month">' +
-      '<title>Signed up for next month</title><path d="m16 11 2 2 4-4"/>' +
-      '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>';
+      'stroke-linecap="round" stroke-linejoin="round" ' +
+      (label ? 'role="img" aria-label="' + label + '"><title>' + label + '</title>' : 'aria-hidden="true">') +
+      '<path d="' + badgePath + '"/><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>';
+  }
+
+  function signedUpIconHtml_(member) {
+    return member && member.nextMonthSignedUp ? personIconHtml_('m16 11 2 2 4-4', 'Signed up for next month') : '';
   }
 
   /** F3Go30-iy5p AC4: PAX BOARD name cell — the name in an ellipsis-truncating span plus the
@@ -5573,17 +5579,18 @@
    * within that same list, wrapping at either end. `todayIndex`/`yesterdayIndex` are carried
    * through from renderDashboard_ (same values the team-tile/board-row badge was computed from)
    * so the popup's own checkin-status badge — see renderPaxDetail_ — matches exactly. */
-  function openPaxDetail_(list, idx, dayIndex, totalDays, statusOf, dateISO) {
+  function openPaxDetail_(list, idx, dayIndex, totalDays, statusOf, dateISO, note) {
     var len = list.length;
     idx = ((idx % len) + len) % len;
     goalsPaxOpen_ = true; // F3Go30: Goals defaults open each time a (possibly new) teammate is shown
     // Stepping prev/next re-enters here from the popup itself, so keep the original opener.
     var returnStep = state.currentStep === 'paxDetail' ? paxDetailNav_.returnStep : state.currentStep;
-    paxDetailNav_ = { list: list, idx: idx, dayIndex: dayIndex, totalDays: totalDays, statusOf: statusOf, dateISO: dateISO, returnStep: returnStep };
+    paxDetailNav_ = { list: list, idx: idx, dayIndex: dayIndex, totalDays: totalDays, statusOf: statusOf, dateISO: dateISO, returnStep: returnStep, note: note };
     var rawMember = list[idx];
     var view = memberViewForIndex_(rawMember, dayIndex, totalDays);
     var currentDay = dayIndex + 1;
     renderPaxDetail_(view, currentDay, statusOf(rawMember));
+    if (note) $('paxDetailTeam').textContent += ' · ' + note;
     $('paxDetailPrevBtn').classList.toggle('hidden', len < 2);
     $('paxDetailNextBtn').classList.toggle('hidden', len < 2);
     showStep('paxDetail');
@@ -5629,7 +5636,7 @@
   function stepPaxDetail_(delta) {
     if (!paxDetailNav_) return;
     var nav = paxDetailNav_;
-    openPaxDetail_(nav.list, nav.idx + delta, nav.dayIndex, nav.totalDays, nav.statusOf, nav.dateISO);
+    openPaxDetail_(nav.list, nav.idx + delta, nav.dayIndex, nav.totalDays, nav.statusOf, nav.dateISO, nav.note);
   }
 
   function trimTrailingBlanks_(values) {
@@ -5743,6 +5750,79 @@
     return days;
   }
 
+  var NEXT_MONTH_MARK_DAYS_ = 5;
+
+  function monthName_(date) { return date.toLocaleDateString('en-US', { month: 'long' }); }
+
+  /** The parts both kinds of teammate tile share: name button, `middle`, text link, and tap-to-open
+   * anywhere except the text link. */
+  function yourTeamTile_(memberName, middle, contact, open) {
+    var tile = document.createElement('li');
+    tile.className = 'your-team-tile';
+    var name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'your-team-name';
+    name.textContent = memberName;
+    var text = document.createElement('a');
+    text.className = 'your-team-text';
+    text.setAttribute('role', 'link');
+    text.setAttribute('aria-label', 'Text ' + memberName);
+    text.innerHTML = TEAM_TEXT_ICON_;
+    setYourTeamTextLink_(text, contact ? [contact.phone] : [], 'No phone number available');
+    tile.append(name, middle, text);
+    tile.addEventListener('click', function(e) {
+      if (!e.target.closest('.your-team-text')) open();
+    });
+    return tile;
+  }
+
+  function contactsByName_(list) {
+    var byName = Object.create(null);
+    (list || []).forEach(function(member) {
+      if (/^(?:\+[1-9]\d{6,14}|\d{7,15})$/.test(member.phone)) byName[yourTeamKey_(member.name)] = member;
+    });
+    return byName;
+  }
+
+  /** A teammate with no days this month opens on last month's view, loaded on demand. Prev/next
+   * stays within the listed people, whose month differs from the current teammates'. */
+  function openFormerTeammate_(memberName, names) {
+    var pending = state.formerTeammate;
+    if (pending && !pending.failed) return;
+    var today = contextToday_();
+    var lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+    var identity = state.teamIdentity;
+    pending = state.formerTeammate = { name: memberName, failed: false };
+    renderYourTeam_();
+    var cached = boardRecord_(monthKeyOf_(lastDay), 'dashboard');
+    (cached ? Promise.resolve(cached) : loadDashboard_(isoDate_(lastDay), { silent: true }))
+      .then(function(board) {
+        if (state.formerTeammate !== pending || state.teamIdentity !== identity || state.currentStep !== 'checkin') return;
+        var wanted = names.map(yourTeamKey_);
+        var list = [];
+        (board.paxBoard || []).forEach(function(group) {
+          (group.members || []).forEach(function(member) {
+            if (wanted.indexOf(yourTeamKey_(member.name)) !== -1) list.push(member);
+          });
+        });
+        var idx = list.findIndex(function(member) { return yourTeamKey_(member.name) === yourTeamKey_(memberName); });
+        if (idx === -1) throw new Error('teammate_not_found');
+        state.formerTeammate = null;
+        renderYourTeam_();
+        openPaxDetail_(list, idx, board.dayDates.length - 1, board.totalDays, function() { return null; }, isoDate_(lastDay),
+          monthName_(lastDay) + ' ' + lastDay.getFullYear() + ' · Not signed up for ' + monthName_(today));
+      })
+      .catch(function() {
+        if (state.formerTeammate !== pending) return;
+        pending.failed = true;
+        renderYourTeam_();
+      })
+      .finally(function() {
+        // A load that finished after the PAX moved on leaves nothing pending.
+        if (state.formerTeammate === pending && !pending.failed) { state.formerTeammate = null; renderYourTeam_(); }
+      });
+  }
+
   function renderYourTeam_() {
     var section = $('yourTeam');
     var list = $('yourTeamList');
@@ -5758,19 +5838,22 @@
     }
     var team = yourTeamKey_(board.team);
     var viewer = yourTeamKey_(board.f3Name);
-    var members = board.registered && team && !board.soloTeam ? (board.myTeam || []).filter(function(member) {
+    var hasTeam = board.registered && team && !board.soloTeam;
+    var members = hasTeam ? (board.myTeam || []).filter(function(member) {
       var name = yourTeamKey_(member.name);
       return name && name !== viewer && yourTeamKey_(member.team) === team;
     }) : [];
-    section.classList.toggle('hidden', !members.length);
-    if (!members.length) return;
+    // `through` keeps a board saved inside the window from showing these people after it closes.
+    var unsigned = board.teamNotSignedUp;
+    var former = hasTeam && unsigned && isoDate_(today) <= unsigned.through ? unsigned.names || [] : [];
+    section.classList.toggle('hidden', !members.length && !former.length);
+    if (!members.length && !former.length) return;
     var contacts = state.teamContacts;
-    var byName = Object.create(null);
-    if (contacts && contacts.date === isoDate_(today) && contacts.data.monthKey === month && yourTeamKey_(contacts.data.team) === team) {
-      (contacts.data.members || []).forEach(function(member) {
-        if (/^(?:\+[1-9]\d{6,14}|\d{7,15})$/.test(member.phone)) byName[yourTeamKey_(member.name)] = member;
-      });
-    }
+    var current = contacts && contacts.date === isoDate_(today) && contacts.data.monthKey === month &&
+      yourTeamKey_(contacts.data.team) === team ? contacts.data : {};
+    var byName = contactsByName_(current.members);
+    var formerByName = contactsByName_(current.notSignedUp);
+    var markNextMonth = today.getDate() > new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate() - NEXT_MONTH_MARK_DAYS_;
     var recipients = new Set();
     var todayIso = isoDate_(today);
     var dayIndex = (board.dayDates || []).length - 1;
@@ -5783,36 +5866,32 @@
       return checkinBadgeStatus_(member, (board.dayDates || []).indexOf(todayIso), -1);
     };
     members.forEach(function(member, idx) {
-      var tile = document.createElement('li');
-      tile.className = 'your-team-tile';
-      var name = document.createElement('button');
-      name.type = 'button';
-      name.className = 'your-team-name';
-      name.textContent = member.name;
-      tile.appendChild(name);
       var days = yourTeamDays_(board, member, today);
       var strip = document.createElement('span');
       strip.className = 'your-team-strip';
-      strip.appendChild(buildDayMiniBar_(days.map(function(day) { return day.segment; }), days.length,
-        days.map(function(day) { return day.label; })));
+      if (markNextMonth) strip.insertAdjacentHTML('beforeend', signedUpIconHtml_(member));
       if (missingYesterday.has(member)) {
         strip.insertAdjacentHTML('beforeend', checkinStatusBadgeHtml_(statusOf(member), 'No check-in yesterday'));
       }
-      tile.appendChild(strip);
+      strip.appendChild(buildDayMiniBar_(days.map(function(day) { return day.segment; }), days.length,
+        days.map(function(day) { return day.label; })));
       var contact = byName[yourTeamKey_(member.name)];
       if (contact && !contact.excludeFromGroup) recipients.add(contact.phone);
-      var text = document.createElement('a');
-      text.className = 'your-team-text';
-      text.setAttribute('role', 'link');
-      text.setAttribute('aria-label', 'Text ' + member.name);
-      text.innerHTML = TEAM_TEXT_ICON_;
-      setYourTeamTextLink_(text, contact ? [contact.phone] : [], 'No phone number available');
-      tile.appendChild(text);
-      tile.addEventListener('click', function(e) {
-        if (e.target.closest('.your-team-text')) return;
+      list.appendChild(yourTeamTile_(member.name, strip, contact, function() {
         openPaxDetail_(members, idx, dayIndex, board.totalDays, statusOf, todayIso);
-      });
-      list.appendChild(tile);
+      }));
+    });
+    former.forEach(function(memberName) {
+      var pending = state.formerTeammate && state.formerTeammate.name === memberName ? state.formerTeammate : null;
+      var note = document.createElement('span');
+      note.className = 'your-team-unsigned';
+      note.innerHTML = personIconHtml_('M17 8l5 5M22 8l-5 5') + '<span></span>';
+      note.lastChild.textContent = !pending ? 'Not signed up for ' + monthName_(today)
+        : pending.failed ? "Couldn't open. Tap to retry." : 'Opening…';
+      // Text them one at a time; the group text is this month's team.
+      list.appendChild(yourTeamTile_(memberName, note, formerByName[yourTeamKey_(memberName)], function() {
+        openFormerTeammate_(memberName, former);
+      }));
     });
     if (recipients.size) setYourTeamTextLink_(group, Array.from(recipients), '');
   }
@@ -5820,6 +5899,7 @@
   function resetYourTeam_() {
     state.teamIdentity = null;
     state.teamBoard = null;
+    state.formerTeammate = null;
     state.teamContactToken = '';
     state.teamContactRequestedToken = '';
     state.teamContacts = null;

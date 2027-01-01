@@ -27,6 +27,7 @@ heading, `v2.6.1–v2.6.8`.)
 ## Unreleased
 
 - **Your Team on check-in** — if you have teammates, see their last four check-in days, spot a missing check-in from yesterday, and open a text to teammates with registered numbers. Text icons stay visible but are disabled when no number is available. Group texting depends on the device's messaging app.
+- **Your Team across the month change** — for the first 4 days, last month's teammates who haven't signed up are listed; in the last 5 days, teammates already signed up for next month are marked. Tap any teammate to see their dashboard view.
 
 ---
 

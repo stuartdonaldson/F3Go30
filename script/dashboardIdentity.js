@@ -578,6 +578,9 @@ function getPriorMonthTailContext_(monthInfo, templateSpreadsheet) {
         var cachedLayout = getCachedTrackerLayoutOnly_(priorMonth.sheetId);
         context = {
           sheetId: priorMonth.sheetId,
+          // resolveDashboardMonth_ falls back across missing months; callers needing the
+          // calendar-previous month check this.
+          monthKey: priorMonth.startDate ? _dashboardIsoDate_(new Date(priorMonth.startDate)).slice(0, 7) : '',
           dayCols: cachedLayout ? classifyTrackerColumns_(cachedLayout.row2, cachedLayout.row3).dayCols : null,
           rowsByNorm: null,
           bulkRead: false,
@@ -1270,6 +1273,42 @@ function resolveSignupReminder_dw_(months, f3Name) {
 }
 
 /**
+ * One month's whole Responses data rows plus column layout, from the shared value + layout caches;
+ * a miss reads the sheet once and fills both. Null when that file has no Responses sheet.
+ * @returns {?{layout: Object, rows: Array}}
+ */
+function getResponsesRowsCached_(sheetId) {
+  var layout = getCachedResponsesLayoutOnly_(sheetId);
+  var rows = getCachedSheetValuesOnly_(responsesValuesCacheKey_(sheetId));
+  if (!layout || !rows) {
+    var sheet = SpreadsheetApp.openById(sheetId).getSheetByName('Responses');
+    if (!sheet) return null;
+    layout = getResponsesLayout_(sheet, sheetId);
+    if (!rows) {
+      rows = sheet.getLastRow() > 1
+        ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
+        : [];
+      setCachedSheetValues_(responsesValuesCacheKey_(sheetId), rows);
+    }
+  }
+  return { layout: layout, rows: rows };
+}
+
+/**
+ * Every Tracker row of the context's (prior) month, from PaxCache; one Tracker read when the cache
+ * is cold or incomplete (the nightly purge leaves gaps). Null when neither is available.
+ */
+function getPriorMonthRosterRows_(context) {
+  var rows = context.rowsByNorm ? null : buildTrackerValuesFromPaxCache_(context.sheetId);
+  if (!rows) {
+    ensurePriorMonthTailRoster_(context);
+    if (!context.rowsByNorm) return null;
+    rows = Object.keys(context.rowsByNorm).map(function(name) { return context.rowsByNorm[name]; });
+  }
+  return rows.filter(Boolean);
+}
+
+/**
  * F3Go30-iy5p: marks each dashboard roster row with nextMonthSignedUp (true/false) — whether that
  * PAX has a live Responses row in next month's tracker — so the client can show a "signed up"
  * icon beside the name. One cached Responses read for the whole roster (resolveNextMonth
@@ -1286,20 +1325,9 @@ function annotateNextMonthSignedUp_dw_(paxRows, months, viewedSheetId) {
     // every signup write, patched by the onEdit trigger) — a warm cache means no spreadsheet open
     // and no sheet read at all on a dashboard load. A miss reads once and fills both caches, which
     // resolveCheckinIdentityFull_ / the signup flow then share.
-    var nextSheetId = months.next.sheetId;
-    var layout = getCachedResponsesLayoutOnly_(nextSheetId);
-    var dataRows = getCachedSheetValuesOnly_(responsesValuesCacheKey_(nextSheetId));
-    if (!layout || !dataRows) {
-      var responsesSheet = SpreadsheetApp.openById(nextSheetId).getSheetByName('Responses');
-      if (!responsesSheet) return;
-      layout = getResponsesLayout_(responsesSheet, nextSheetId);
-      if (!dataRows) {
-        dataRows = responsesSheet.getLastRow() > 1
-          ? responsesSheet.getRange(2, 1, responsesSheet.getLastRow() - 1, responsesSheet.getLastColumn()).getValues()
-          : [];
-        setCachedSheetValues_(responsesValuesCacheKey_(nextSheetId), dataRows);
-      }
-    }
+    var cached = getResponsesRowsCached_(months.next.sheetId);
+    if (!cached) return;
+    var layout = cached.layout, dataRows = cached.rows;
     dataRows.forEach(function(row) {
       if (responsesRowIsDeleted_(row, layout.columns)) return;
       var key = paxCacheNormalizeName_dw_(row[layout.columns.F3_NAME]);
@@ -1524,6 +1552,8 @@ if (typeof module !== 'undefined' && module.exports) {
     readPaxMonthsByName_: readPaxMonthsByName_,
     getPriorMonthTailValues_: getPriorMonthTailValues_,
     getPriorMonthTailContext_: getPriorMonthTailContext_,
+    getPriorMonthRosterRows_: getPriorMonthRosterRows_,
+    getResponsesRowsCached_: getResponsesRowsCached_,
     readResponsesRosterNames_: readResponsesRosterNames_,
     resetPriorMonthTailContextMemo_: resetPriorMonthTailContextMemo_,
     priorMonthTailStatsForLog_: priorMonthTailStatsForLog_,

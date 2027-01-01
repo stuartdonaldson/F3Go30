@@ -857,7 +857,9 @@ console.log('test_static_page_client_invariants.js: all assertions passed');
   var src = readStaticPage_();
   var m = src.match(/  function signedUpIconHtml_\(member\) \{[\s\S]*?\n  \}\n/);
   assert.ok(m, 'signedUpIconHtml_ helper not found in index.html');
-  var fn = new Function('escapeHtml_', m[0] + '\nreturn signedUpIconHtml_;')(function(x) { return String(x); });
+  var glyph = src.match(/  function personIconHtml_\(badgePath, label\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(glyph, 'personIconHtml_ helper not found in index.html');
+  var fn = new Function('escapeHtml_', glyph[0] + m[0] + '\nreturn signedUpIconHtml_;')(function(x) { return String(x); });
   assert.equal(fn({ nextMonthSignedUp: false }), '', 'no icon when not signed up');
   assert.equal(fn({}), '', 'no icon when the server sent no flag (older server / date-nav)');
   var html = fn({ nextMonthSignedUp: true });
@@ -865,7 +867,7 @@ console.log('test_static_page_client_invariants.js: all assertions passed');
   assert.match(html, /aria-label="Signed up for next month"/);
   assert.match(html, /<circle cx="9" cy="7" r="4"/, 'Lucide user-check glyph');
   // Both roster surfaces use the one helper (no hand-copied SVG at a second site).
-  assert.equal((src.match(/signedUpIconHtml_\(/g) || []).length, 4, 'definition + team tile + scorecard ladder + PAX board (boardNameHtml_)');
+  assert.equal((src.match(/signedUpIconHtml_\(/g) || []).length, 5, 'definition + team tile + scorecard ladder + PAX board (boardNameHtml_) + Your Team');
   assert.equal((src.match(/<circle cx="9" cy="7" r="4"/g) || []).length, 1, 'the icon SVG is defined once');
 })();
 

@@ -5,12 +5,12 @@ let server;
 test.beforeAll(async () => { server = await startStaticServer_(); });
 test.afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
 
-async function openTeam(page, { hour = 8, contactsAvailable = true, boardAvailable = true, teamName = 'Crucible', soloTeam,
+async function openTeam(page, { hour = 8, today = '2026-01-01', notSignedUp, signedUpNext = [], formerBoard,
+  formerContacts, contactsAvailable = true, boardAvailable = true, teamName = 'Crucible', soloTeam,
   teammateNames = ['Alpha', 'Beta', 'Gamma', 'Newcomer'], members = [
   { name: 'Alpha', phone: '+12025550101' }, { name: 'Beta', phone: '+12025550102' },
 ] } = {}) {
-  const today = '2026-01-01';
-  const member = (name, dayValues = ['']) => ({ name, team: teamName, dayValues });
+  const member = (name, dayValues = ['']) => ({ name, team: teamName, dayValues, nextMonthSignedUp: signedUpNext.includes(name) });
   const board = {
     ok: true, registered: true, soloTeam, f3Name: 'Viewer', team: teamName, monthKey: '2026-01',
     dayDates: [today], myTeam: [member('Viewer'), ...teammateNames.map(name => member(name, name === 'Beta' ? [1] : ['']))],
@@ -19,14 +19,18 @@ async function openTeam(page, { hour = 8, contactsAvailable = true, boardAvailab
       beta: [['2025-12-31', -1]],
     },
     teamYesterdayEligibility: { date: '2025-12-31', names: ['alpha'] },
+    teamNotSignedUp: notSignedUp,
   };
-  await page.clock.setFixedTime(new Date(2026, 0, 1, hour));
+  await page.clock.setFixedTime(new Date(`${today}T${String(hour).padStart(2, '0')}:00:00`));
   const origin = `http://127.0.0.1:${server.address().port}`;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
     if (url.host !== 'example.test') return route.abort();
-    const { action } = JSON.parse(route.request().postData() || '{}');
+    const { action, dateISO } = JSON.parse(route.request().postData() || '{}');
+    if (action === 'dashboard' && dateISO === '2025-12-31') {
+      return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: formerBoard || { ok: false, error: 'unavailable' } });
+    }
     const replies = {
       identify: {
         ok: true, matched: true, f3Name: 'Viewer', email: 'viewer@example.test', team: teamName,
@@ -34,7 +38,7 @@ async function openTeam(page, { hour = 8, contactsAvailable = true, boardAvailab
       },
       dashboard: boardAvailable ? board : { ok: false, error: 'unavailable' },
       teamContacts: contactsAvailable ? {
-        ok: true, team: 'Crucible', monthKey: '2026-01', members,
+        ok: true, team: 'Crucible', monthKey: '2026-01', members, notSignedUp: formerContacts,
       } : { ok: false, error: 'unavailable' },
     };
     return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: replies[action] || { ok: true } });
@@ -114,6 +118,60 @@ test('tapping a teammate opens their view and back returns to check-in', async (
   await expect(page.locator('#yourTeam')).toBeVisible();
   await expect(page.locator('#step-dashboard')).toBeHidden();
 });
+
+const GONE = { through: '2026-01-04', names: ['Gone'] };
+
+test('a teammate from last month who has not signed up is listed last, textable but outside the group', async ({ page }) => {
+  await openTeam(page, { notSignedUp: GONE, formerContacts: [{ name: 'Gone', phone: '+12025550199' }] });
+  const team = page.getByRole('region', { name: 'Your Team' });
+  const gone = team.locator('li').last();
+  await expect(gone).toContainText('Gone');
+  await expect(gone).toContainText('Not signed up for January');
+  await expect(gone.locator('.day-mini-cell')).toHaveCount(0);
+  await expect(gone.locator('.checkin-status-badge')).toHaveCount(0);
+  await expect(gone.getByRole('link', { name: 'Text Gone' })).toHaveAttribute('href', 'sms:+12025550199');
+  await expect(team.getByRole('link', { name: 'Text your team' })).toHaveAttribute('href', 'sms:+12025550101,+12025550102');
+});
+
+test('the panel shows when only last month teammates remain', async ({ page }) => {
+  await openTeam(page, { teammateNames: [], notSignedUp: GONE });
+  await expect(page.locator('#yourTeam li')).toHaveCount(1);
+});
+
+test('last month teammates are hidden once the window has passed', async ({ page }) => {
+  await openTeam(page, { teammateNames: [], notSignedUp: { through: '2025-12-31', names: ['Gone'] } });
+  await expect(page.locator('#todayYesBtn')).toBeEnabled();
+  await expect(page.locator('#yourTeam')).toBeHidden();
+});
+
+test('tapping an unsigned teammate opens last month and back returns to check-in', async ({ page }) => {
+  const formerBoard = {
+    ok: true, registered: true, f3Name: 'Viewer', team: 'Crucible', monthKey: '2025-12', totalDays: 31,
+    dayDates: ['2025-12-31'], viewDayIndex: 0,
+    paxBoard: [{ name: 'Crucible', members: [{ name: 'Gone', team: 'Crucible', dayValues: [1], daySegments: ['done'],
+      rollingAverage: [1], priorMonthDayValues: [], bonusByType: {}, score: 1, scorePct: 100, streak: 1, maxStreak30: 1 }] }],
+  };
+  await openTeam(page, { notSignedUp: GONE, formerBoard });
+  await page.getByRole('button', { name: 'Gone' }).click();
+  await expect(page.locator('#paxDetailName')).toHaveText('Gone');
+  await expect(page.locator('#paxDetailTeam')).toContainText('December 2025 · Not signed up for January');
+  await page.locator('#headerBackBtn').click();
+  await expect(page.locator('#yourTeam')).toBeVisible();
+});
+
+test('a failed load of last month offers a retry', async ({ page }) => {
+  await openTeam(page, { notSignedUp: GONE });
+  await page.getByRole('button', { name: 'Gone' }).click();
+  await expect(page.locator('#yourTeam li').last()).toContainText('Tap to retry');
+});
+
+for (const [today, count] of [['2026-01-27', 1], ['2026-01-26', 0]]) {
+  test(`next month sign-ups are marked on ${today}: ${count}`, async ({ page }) => {
+    await openTeam(page, { today, signedUpNext: ['Alpha'] });
+    await expect(page.locator('#yourTeam li')).toHaveCount(4);
+    await expect(page.locator('#yourTeam').getByRole('img', { name: 'Signed up for next month' })).toHaveCount(count);
+  });
+}
 
 test('Your Goals reopens the way it was left', async ({ page }) => {
   await openTeam(page);
