@@ -32,6 +32,8 @@ test('contact details come only from unique live teammate registrations, with th
     ],
   });
   assert.equal(select('someone-else@example.test'), null);
+  const solo = roster.map(([name]) => [name, 'SOLO (no team)']);
+  assert.equal(selectCheckinTeamContacts_(solo, responses, columns, headers, { f3Name: 'Viewer', email: 'viewer@example.test' }), null);
 });
 
 test('a contact lookup requires a non-stale session from the requested namespace', () => {

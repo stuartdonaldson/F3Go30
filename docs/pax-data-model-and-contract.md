@@ -110,6 +110,7 @@ for a strictly-past date — a defense-in-depth check mirrored from the client's
     myTeam: [ paxRow, ... ],                  // same-team tiles
     teamPriorDays?: { normalizedName: [[dateISO, value], ...] },
     teamYesterdayEligibility?: { date: dateISO, names: [normalizedName, ...] },
+    soloTeam?: true,                          // viewer is on SOLO (no team): no Your Team panel
     paxBoard: [ { team, members: [paxRow, ...] }, ... ]  // whole-roster board, grouped by team
   }
 

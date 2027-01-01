@@ -19,6 +19,7 @@ var dashboardWebappSignupModule_ = gasRequire_('./signupWebapp.js', ['getCurrent
 var getCurrentAndNextMonths_dw_ = dashboardWebappSignupModule_.getCurrentAndNextMonths_;
 var findPaxDbMatch_dw_ = dashboardWebappSignupModule_.findPaxDbMatch_;
 var signupRowIsDeleted_dw_ = dashboardWebappSignupModule_.isDeletedSignupRow_;
+var teamRosterRules_dw_ = gasRequire_('./teamRoster.js', ['isSoloTeam_']);
 var teamResponseUtils_dw_ = gasRequire_('./response_utils.js', ['resolveResponseColumns', 'getResponseEmailValue_']);
 
 var dashboardWebappPaxCacheModule_ = gasRequire_('./PaxCache.js', ['getPaxCacheRow_', 'getPaxCacheRowsBulk_', 'setPaxCacheRow_', 'setPaxCacheRowsBulk_', 'resolvePaxRowIndex_', 'getPaxRosterIndex_', 'deletePaxRosterIndex_', 'refreshPaxCacheRowFromSheet_', 'refreshPaxCacheRowAndAdvanceHistoryForCheckin_', 'deletePaxCacheRow_', 'paxCacheNormalizeName_', 'getPaxCacheRequestStats_', 'getPaxHistoryEntry_', 'setPaxHistoryEntry_', 'paxHistoryDaysToValues_', 'anchorPaxHistoryValues_', 'getPaxHistoryEntriesBulk_', 'paxHistoryDayDiff_', 'paxHistoryEncodeValue_', 'setPaxHistoryEntriesBulk_', 'PAX_HISTORY_BACKFILL_DAYS_', 'getPaxGoalsForMonth_']);
@@ -453,7 +454,8 @@ function selectCheckinTeamContacts_(roster, responses, columns, headers, session
     if (name) teamByName[name] = teamByName[name] === undefined ? norm(row[TRACKER_TEAM_COL_]) : '';
   });
   var team = teamByName[viewer];
-  if (!team) return null;
+  // Solo PAX share a label, not a team: nobody on it may see anyone else's number.
+  if (teamRosterRules_dw_.isSoloTeam_(team)) return null;
   var active = Object.create(null);
   responses.forEach(function(row) {
     if (signupRowIsDeleted_dw_(row, columns)) return;
@@ -1764,7 +1766,9 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
     // always showing today's month-to-date totals.
     result.bonusByTypeSeries = userBonusByTypeSeries;
     result.myTeam = myTeamMembers;
-    if (payload.includeTeamDates === true && userTeam) {
+    // The client hides Your Team on this flag, so the solo rule lives in teamRoster.js only.
+    if (userTeam && teamRosterRules_dw_.isSoloTeam_(userTeam)) result.soloTeam = true;
+    if (payload.includeTeamDates === true && userTeam && !result.soloTeam) {
       var teamPriorDays = Object.create(null);
       var yesterday = new Date(viewDate);
       yesterday.setDate(yesterday.getDate() - 1);

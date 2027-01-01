@@ -5,14 +5,14 @@ let server;
 test.beforeAll(async () => { server = await startStaticServer_(); });
 test.afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
 
-async function openTeam(page, { contactsAvailable = true, boardAvailable = true, teamName = 'Crucible',
+async function openTeam(page, { contactsAvailable = true, boardAvailable = true, teamName = 'Crucible', soloTeam,
   teammateNames = ['Alpha', 'Beta', 'Gamma', 'Newcomer'], members = [
   { name: 'Alpha', phone: '+12025550101' }, { name: 'Beta', phone: '+12025550102' },
 ] } = {}) {
   const today = '2026-01-01';
   const member = (name, dayValues = ['']) => ({ name, team: teamName, dayValues });
   const board = {
-    ok: true, registered: true, f3Name: 'Viewer', team: teamName, monthKey: '2026-01',
+    ok: true, registered: true, soloTeam, f3Name: 'Viewer', team: teamName, monthKey: '2026-01',
     dayDates: [today], myTeam: [member('Viewer'), ...teammateNames.map(name => member(name, name === 'Beta' ? [1] : ['']))],
     teamPriorDays: {
       alpha: [['2025-12-29', 1], ['2025-12-30', 0], ['2025-12-31', '']],
@@ -47,6 +47,7 @@ async function openTeam(page, { contactsAvailable = true, boardAvailable = true,
 for (const [description, roster] of [
   ['unassigned', { teamName: '' }],
   ['alone on their team', { teammateNames: [] }],
+  ['on SOLO (no team)', { teamName: 'SOLO (no team)', soloTeam: true }],
 ]) {
   test(`Your Team is hidden when the viewer is ${description}`, async ({ page }) => {
     const dashboard = page.waitForResponse(response => response.request().postDataJSON()?.action === 'dashboard');

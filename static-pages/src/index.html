@@ -5711,7 +5711,7 @@
     }
     var team = yourTeamKey_(board.team);
     var viewer = yourTeamKey_(board.f3Name);
-    var members = board.registered && team ? (board.myTeam || []).filter(function(member) {
+    var members = board.registered && team && !board.soloTeam ? (board.myTeam || []).filter(function(member) {
       var name = yourTeamKey_(member.name);
       return name && name !== viewer && yourTeamKey_(member.team) === team;
     }) : [];
