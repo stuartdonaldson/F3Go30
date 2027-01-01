@@ -380,6 +380,8 @@ const ENTRY_POINT_READ_ONLY_EXEMPT = {
   'checkin.monthGrid': 'handleMonthGrid_ — returns a whole-month grid; reads only',
   'checkin.bonusList': 'handleBonusList_ — lists bonus entries for a month; reads only',
   'admin.listTriggers': 'enumerates project triggers; reads only',
+  'admin.surveyDriveFolder':
+    'lists Drive folders and reads tracker metadata for the leftover survey (driveSurvey.js, F3Go30-094i); reads only',
   'admin.getConfigValue': 'reads one Config row back (the read half of setConfigValue)',
   'admin.listSheets': 'enumerates sheets in the resolved spreadsheet; reads only',
   'admin.getSheet': 'returns a sheet\'s values; reads only',

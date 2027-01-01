@@ -636,6 +636,11 @@ function adminGetSheet_(payload, e) {
   return jsonOutput_({ ok: true, csv: csv });
 }
 
+function adminSurveyDriveFolder_(payload, e) {
+  // F3Go30-094i: read-only Drive/tracker survey (driveSurvey.js) for finding leftover files.
+  return jsonOutput_(surveyDriveFolder_(payload));
+}
+
 function adminRunScanTrackers_(payload, e) {
   // Scans sibling tracker spreadsheets and refreshes TrackerDB/PaxDB.
   var scanResult = scanTrackers();
@@ -894,6 +899,7 @@ var ADMIN_ACTIONS_ = {
   createTrackerForMonth: { handler: adminCreateTrackerForMonth_, readOnly: false },
   cleanupTracker: { handler: adminCleanupTracker_, readOnly: false },
   listTriggers: { handler: adminListTriggers_, readOnly: true },
+  surveyDriveFolder: { handler: adminSurveyDriveFolder_, readOnly: true },
   syncTrackerTriggers: { handler: adminSyncTrackerTriggers_, readOnly: false },
   invalidateAllCache: { handler: adminInvalidateAllCache_, readOnly: false },
   setWebappUrl: { handler: adminSetWebappUrl_, readOnly: false },
