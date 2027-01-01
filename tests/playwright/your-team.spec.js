@@ -63,7 +63,7 @@ test('a teammate can see four check-in days and open text links without toggling
   const team = page.getByRole('region', { name: 'Your Team' });
   const toggle = team.getByRole('button', { name: 'Your Team' });
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#checkinHeading + #yourTeam, .card-head-row + #yourTeam')).toHaveCount(1);
+  await expect(page.locator('#advancedToggleBtn + #yourTeam:last-child')).toHaveCount(1);
   await expect(team.locator('li')).toHaveCount(4);
   const [first, second, third] = await team.locator('li').evaluateAll(tiles => tiles.map(tile => {
     const { x, y } = tile.getBoundingClientRect();

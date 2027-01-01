@@ -890,17 +890,6 @@
         <h2 id="checkinHeading">Welcome back!</h2>
         <a id="notYouLink" href="#" target="_top" class="bonus-edit-btn">Not you?</a>
       </div>
-      <section id="yourTeam" class="hidden" aria-labelledby="yourTeamToggle">
-        <div class="your-team-head">
-          <button type="button" id="yourTeamToggle" class="checkin-section-label goals-toggle-label your-team-toggle" aria-expanded="true" aria-controls="yourTeamBody">
-            Your Team <span class="goals-toggle-icon" aria-hidden="true">&#9650;</span>
-          </button>
-          <a id="yourTeamText" class="your-team-text" role="link" aria-label="Text your team" aria-disabled="true" title="No team phone numbers available"></a>
-        </div>
-        <div id="yourTeamBody">
-          <ul id="yourTeamList" class="your-team-list"></ul>
-        </div>
-      </section>
       <p class="muted" id="checkinSub"></p>
       <div id="emailMismatchNote" class="warning-text hidden"></div>
 
@@ -964,6 +953,17 @@
 
       <button class="primary" id="dashboardBtn" style="margin-top:14px;">Continue to Dashboard &rarr;</button>
       <button class="secondary" id="advancedToggleBtn" style="margin-top:6px;">Show month calendar &#9662;</button>
+      <section id="yourTeam" class="hidden" style="margin-top:14px;" aria-labelledby="yourTeamToggle">
+        <div class="your-team-head">
+          <button type="button" id="yourTeamToggle" class="checkin-section-label goals-toggle-label your-team-toggle" aria-expanded="true" aria-controls="yourTeamBody">
+            Your Team <span class="goals-toggle-icon" aria-hidden="true">&#9650;</span>
+          </button>
+          <a id="yourTeamText" class="your-team-text" role="link" aria-label="Text your team" aria-disabled="true" title="No team phone numbers available"></a>
+        </div>
+        <div id="yourTeamBody">
+          <ul id="yourTeamList" class="your-team-list"></ul>
+        </div>
+      </section>
     </div>
 
     <div id="step-dashboard" class="hidden">
