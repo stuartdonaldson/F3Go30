@@ -204,37 +204,37 @@
   .your-team-toggle { appearance: none; background: none; border: 0; padding: 0; text-align: left; }
   .your-team-toggle .goals-toggle-icon { display: inline-block; }
   .your-team-toggle[aria-expanded="false"] .goals-toggle-icon { transform: rotate(180deg); }
-  .your-team-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .your-team-tile { gap: 4px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; padding: 4px; }
-  .your-team-name { flex: 1 1 3em; min-width: 0; overflow-wrap: anywhere; }
+  .your-team-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .your-team-tile { gap: 10px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  .your-team-name { appearance: none; background: none; border: 0; margin: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; flex: 1 1 3em; width: auto; min-width: 0; overflow-wrap: anywhere; }
   .your-team-strip { display: inline-flex; align-items: center; gap: 4px; }
   .your-team-strip .day-mini-bar { flex: none; margin: 0; }
   .your-team-text { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; margin-left: auto; color: var(--brand); text-decoration: none; }
   .your-team-text svg { width: 17px; height: 17px; }
   .your-team-text[aria-disabled="true"] { color: var(--text-muted); opacity: .6; cursor: not-allowed; }
   /* Check-in on phones: every row of height pushes the buttons and the team below the fold. */
-  .day-head { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+  .day-head { display: flex; align-items: center; gap: 10px; min-height: 40px; }
   .day-head .checkin-section-label { flex: none; white-space: nowrap; margin: 0; font-size: 13px; letter-spacing: .1em; }
   .day-date { font-size: 12px; letter-spacing: 0; font-weight: normal; text-transform: none; color: var(--text-muted); }
   .day-head .checkin-status { flex: 1; margin: 0; font-size: 13px; line-height: 16px; text-align: right; }
-  #checkinTodayBlock .checkin-row, #yesterdayBlock .checkin-row { gap: 8px; margin-bottom: 4px; }
+  #checkinTodayBlock .checkin-row, #yesterdayBlock .checkin-row { gap: 8px; margin-bottom: 10px; }
   #checkinTodayBlock .checkin-btn, #yesterdayBlock .checkin-btn { padding: 0 2px; height: 50px; font-size: 15px; white-space: nowrap; }
   #step-checkin .card-head-row { margin-bottom: 6px; }
   #step-checkin .card-head-row h2 { font-size: 18px; }
   #notYouLink { white-space: nowrap; }
-  #step-checkin .warning-text { font-size: 14px; margin: 0 0 8px; padding: 6px 10px; }
+  #step-checkin .warning-text { font-size: 14px; margin: 0 0 12px; padding: 8px 10px; }
   .note-row { display: flex; align-items: center; gap: 10px; }
   .note-row.hidden { display: none; }
   .note-row > span { flex: 1; }
   .note-row .note-action { flex: none; width: auto; margin: 0; padding: 8px 4px; border: 0; background: none; font: inherit; font-weight: bold; color: var(--link); text-decoration: none; cursor: pointer; }
-  #goalsReminder { margin-top: 2px; }
+  #goalsReminder { margin-top: 8px; }
   #goalsReminder .goals-toggle-label { margin: 0; min-height: 36px; }
-  .nav-row { display: flex; gap: 8px; margin-top: 12px; }
+  .nav-row { display: flex; gap: 8px; margin-top: 18px; }
   .nav-row button { margin: 0; padding: 0 8px; height: 46px; font-size: 16px; white-space: nowrap; }
   .nav-row .primary { flex: 3; }
   .nav-row .secondary { flex: 2; border: 2px solid var(--border); color: var(--brand); }
   #yourTeam .checkin-section-label { margin: 0; }
-  #yourTeam .your-team-head { margin-bottom: 4px; }
+  #yourTeam .your-team-head { margin-bottom: 8px; }
   .goals-reminder-row { font-size: 15px; line-height: 1.4; margin: 3px 0; }
   .goals-reminder-row strong { color: var(--brand); }
   .error-text { font-size: 16px; color: var(--danger); margin-bottom: 8px; }
@@ -981,7 +981,7 @@
         <button class="primary" id="dashboardBtn">Dashboard &rarr;</button>
         <button class="secondary" id="advancedToggleBtn">Month &#9662;</button>
       </div>
-      <section id="yourTeam" class="hidden" style="margin-top:10px;" aria-labelledby="yourTeamToggle">
+      <section id="yourTeam" class="hidden" style="margin-top:22px;" aria-labelledby="yourTeamToggle">
         <div class="your-team-head">
           <button type="button" id="yourTeamToggle" class="checkin-section-label goals-toggle-label your-team-toggle" aria-expanded="true" aria-controls="yourTeamBody">
             Your Team <span class="goals-toggle-icon" aria-hidden="true">&#9650;</span>
@@ -5410,11 +5410,15 @@
    * carry a submitted value (1/0); today and yesterday are reported independently (separate
    * TODAY/YESTERDAY blocks), so a PAX can be caught up on today while still overdue on
    * yesterday, or vice versa. */
+  function overdueYesterdayStatus_() {
+    return new Date().getHours() < YESTERDAY_CHECKIN_WARNING_HOUR_ ? 'warning' : 'urgent';
+  }
+
   function checkinBadgeStatus_(rawMember, todayIndex, yesterdayIndex) {
     if (yesterdayIndex >= 0) {
       var yv = (rawMember.dayValues || [])[yesterdayIndex];
       if (!hasRecordedCheckin_(yv)) {
-        return new Date().getHours() < YESTERDAY_CHECKIN_WARNING_HOUR_ ? 'warning' : 'urgent';
+        return overdueYesterdayStatus_();
       }
     }
     var todayValue = todayIndex >= 0 ? (rawMember.dayValues || [])[todayIndex] : undefined;
@@ -5431,12 +5435,13 @@
       '<span class="badge-tip">' + escapeHtml_(tipText) + '</span></span>';
   }
 
+  /** `label`, when given, names the badge for assistive tech and replaces the default tip. */
   function checkinStatusBadgeHtml_(status, label) {
     // Plain U+2713 (no emoji variation selector) — unlike ✅/✔️ it carries no built-in color, so
     // the .done CSS color rule actually applies.
     if (status === 'done') return checkinStatusBadge_('done', '&#10003;', 'Checked in today');
     if (status === 'warning') return checkinStatusBadge_('warning', '⚠️', label || 'Yesterday not checked in yet', label);
-    if (status === 'urgent') return checkinStatusBadge_('urgent', 'Ⓧ', 'Yesterday not checked in');
+    if (status === 'urgent') return checkinStatusBadge_('urgent', 'Ⓧ', label || 'Yesterday not checked in', label);
     return '';
   }
 
@@ -5568,16 +5573,17 @@
    * within that same list, wrapping at either end. `todayIndex`/`yesterdayIndex` are carried
    * through from renderDashboard_ (same values the team-tile/board-row badge was computed from)
    * so the popup's own checkin-status badge — see renderPaxDetail_ — matches exactly. */
-  function openPaxDetail_(list, idx, dayIndex, totalDays, todayIndex, yesterdayIndex) {
+  function openPaxDetail_(list, idx, dayIndex, totalDays, statusOf, dateISO) {
     var len = list.length;
     idx = ((idx % len) + len) % len;
     goalsPaxOpen_ = true; // F3Go30: Goals defaults open each time a (possibly new) teammate is shown
-    paxDetailNav_ = { list: list, idx: idx, dayIndex: dayIndex, totalDays: totalDays, todayIndex: todayIndex, yesterdayIndex: yesterdayIndex };
+    // Stepping prev/next re-enters here from the popup itself, so keep the original opener.
+    var returnStep = state.currentStep === 'paxDetail' ? paxDetailNav_.returnStep : state.currentStep;
+    paxDetailNav_ = { list: list, idx: idx, dayIndex: dayIndex, totalDays: totalDays, statusOf: statusOf, dateISO: dateISO, returnStep: returnStep };
     var rawMember = list[idx];
     var view = memberViewForIndex_(rawMember, dayIndex, totalDays);
     var currentDay = dayIndex + 1;
-    var checkinStatus = checkinBadgeStatus_(rawMember, todayIndex, yesterdayIndex);
-    renderPaxDetail_(view, currentDay, checkinStatus);
+    renderPaxDetail_(view, currentDay, statusOf(rawMember));
     $('paxDetailPrevBtn').classList.toggle('hidden', len < 2);
     $('paxDetailNextBtn').classList.toggle('hidden', len < 2);
     showStep('paxDetail');
@@ -5586,7 +5592,6 @@
       return paxDetailNav_ && paxDetailNav_.list === list && paxDetailNav_.idx === idx;
     }
 
-    var dateISO = state.viewDate ? isoDate_(state.viewDate) : contextTodayIso_();
     var cacheKey = paxDetailCacheKey_(view.name, dateISO);
 
     var cachedGoals = state.paxGoalsCache[cacheKey];
@@ -5623,7 +5628,8 @@
 
   function stepPaxDetail_(delta) {
     if (!paxDetailNav_) return;
-    openPaxDetail_(paxDetailNav_.list, paxDetailNav_.idx + delta, paxDetailNav_.dayIndex, paxDetailNav_.totalDays, paxDetailNav_.todayIndex, paxDetailNav_.yesterdayIndex);
+    var nav = paxDetailNav_;
+    openPaxDetail_(nav.list, nav.idx + delta, nav.dayIndex, nav.totalDays, nav.statusOf, nav.dateISO);
   }
 
   function trimTrailingBlanks_(values) {
@@ -5766,10 +5772,21 @@
       });
     }
     var recipients = new Set();
-    members.forEach(function(member) {
+    var todayIso = isoDate_(today);
+    var dayIndex = (board.dayDates || []).length - 1;
+    var missingYesterday = new Set(members.filter(function(member) {
+      return yourTeamDays_(board, member, today).some(function(day) { return day.missingYesterday; });
+    }));
+    // From the server's eligibility list rather than dayDates, so it also works on the 1st.
+    var statusOf = function(member) {
+      if (missingYesterday.has(member)) return overdueYesterdayStatus_();
+      return checkinBadgeStatus_(member, (board.dayDates || []).indexOf(todayIso), -1);
+    };
+    members.forEach(function(member, idx) {
       var tile = document.createElement('li');
       tile.className = 'your-team-tile';
-      var name = document.createElement('span');
+      var name = document.createElement('button');
+      name.type = 'button';
       name.className = 'your-team-name';
       name.textContent = member.name;
       tile.appendChild(name);
@@ -5778,8 +5795,8 @@
       strip.className = 'your-team-strip';
       strip.appendChild(buildDayMiniBar_(days.map(function(day) { return day.segment; }), days.length,
         days.map(function(day) { return day.label; })));
-      if (days.some(function(day) { return day.missingYesterday; })) {
-        strip.insertAdjacentHTML('beforeend', checkinStatusBadgeHtml_('warning', 'No check-in yesterday'));
+      if (missingYesterday.has(member)) {
+        strip.insertAdjacentHTML('beforeend', checkinStatusBadgeHtml_(statusOf(member), 'No check-in yesterday'));
       }
       tile.appendChild(strip);
       var contact = byName[yourTeamKey_(member.name)];
@@ -5791,6 +5808,10 @@
       text.innerHTML = TEAM_TEXT_ICON_;
       setYourTeamTextLink_(text, contact ? [contact.phone] : [], 'No phone number available');
       tile.appendChild(text);
+      tile.addEventListener('click', function(e) {
+        if (e.target.closest('.your-team-text')) return;
+        openPaxDetail_(members, idx, dayIndex, board.totalDays, statusOf, todayIso);
+      });
       list.appendChild(tile);
     });
     if (recipients.size) setYourTeamTextLink_(group, Array.from(recipients), '');
@@ -6024,13 +6045,15 @@
     var yesterdayIndex = findDayIndex_(d.dayDates, isoDate_(dayBefore_(new Date())));
 
     var myTeamList = d.myTeam || [];
+    var statusOf = function(member) { return checkinBadgeStatus_(member, todayIndex, yesterdayIndex); };
+    var detailDateIso = state.viewDate ? isoDate_(state.viewDate) : contextTodayIso_();
     var myTeamEl = $('dMyTeam');
     myTeamEl.innerHTML = '';
     myTeamList.forEach(function(m, idx) {
       var view = memberViewForIndex_(m, dayIndex, d.totalDays);
       var checkinStatus = checkinBadgeStatus_(m, todayIndex, yesterdayIndex);
       var tileEl = renderTeamTile_(view, m.name === d.f3Name, currentDay, checkinStatus);
-      tileEl.addEventListener('click', function() { openPaxDetail_(myTeamList, idx, dayIndex, d.totalDays, todayIndex, yesterdayIndex); });
+      tileEl.addEventListener('click', function() { openPaxDetail_(myTeamList, idx, dayIndex, d.totalDays, statusOf, detailDateIso); });
       myTeamEl.appendChild(tileEl);
     });
 
@@ -6051,7 +6074,7 @@
         var checkinStatus = checkinBadgeStatus_(rawMember, todayIndex, yesterdayIndex);
         var row = document.createElement('div');
         row.className = 'board-row' + (m.name === d.f3Name ? ' me' : '');
-        row.addEventListener('click', function() { openPaxDetail_(groupMembers, idx, dayIndex, d.totalDays, todayIndex, yesterdayIndex); });
+        row.addEventListener('click', function() { openPaxDetail_(groupMembers, idx, dayIndex, d.totalDays, statusOf, detailDateIso); });
         var mainEl = document.createElement('div');
         mainEl.className = 'board-row-main';
         var nameEl = document.createElement('span');
@@ -6883,7 +6906,7 @@
   $('paxDetailNextBtn').addEventListener('click', function() { stepPaxDetail_(1); });
   $('headerBackBtn').addEventListener('click', function() {
     if (state.currentStep === 'bonus' || state.currentStep === 'scorecard') { showStep(state.mainViewReturnStep); return; }
-    var target = HEADER_BACK_TARGET_[state.currentStep];
+    var target = state.currentStep === 'paxDetail' ? paxDetailNav_.returnStep : HEADER_BACK_TARGET_[state.currentStep];
     if (target) showStep(target);
   });
   $('bonusAddBtn').addEventListener('click', function() { openBonusForm_(null); });

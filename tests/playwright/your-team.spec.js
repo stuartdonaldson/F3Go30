@@ -5,7 +5,7 @@ let server;
 test.beforeAll(async () => { server = await startStaticServer_(); });
 test.afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
 
-async function openTeam(page, { contactsAvailable = true, boardAvailable = true, teamName = 'Crucible', soloTeam,
+async function openTeam(page, { hour = 8, contactsAvailable = true, boardAvailable = true, teamName = 'Crucible', soloTeam,
   teammateNames = ['Alpha', 'Beta', 'Gamma', 'Newcomer'], members = [
   { name: 'Alpha', phone: '+12025550101' }, { name: 'Beta', phone: '+12025550102' },
 ] } = {}) {
@@ -20,6 +20,7 @@ async function openTeam(page, { contactsAvailable = true, boardAvailable = true,
     },
     teamYesterdayEligibility: { date: '2025-12-31', names: ['alpha'] },
   };
+  await page.clock.setFixedTime(new Date(2026, 0, 1, hour));
   const origin = `http://127.0.0.1:${server.address().port}`;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -66,13 +67,12 @@ test('a teammate can see four check-in days and open text links without toggling
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('.nav-row + #yourTeam:last-child')).toHaveCount(1);
   await expect(team.locator('li')).toHaveCount(4);
-  const [first, second, third] = await team.locator('li').evaluateAll(tiles => tiles.map(tile => {
+  const [first, second] = await team.locator('li').evaluateAll(tiles => tiles.map(tile => {
     const { x, y } = tile.getBoundingClientRect();
     return { x, y };
   }));
-  expect(first.y).toBe(second.y);
-  expect(first.x).toBe(third.x);
-  expect(second.x).toBeGreaterThan(first.x);
+  expect(second.x).toBe(first.x);
+  expect(second.y).toBeGreaterThan(first.y);
   await expect(team.getByText('Viewer')).toHaveCount(0);
   const alpha = team.locator('li').filter({ hasText: 'Alpha' });
   await expect(alpha.locator('.day-mini-cell')).toHaveCount(4);
@@ -95,6 +95,24 @@ test('a teammate can see four check-in days and open text links without toggling
   await page.reload();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(alpha).toBeHidden();
+});
+
+test('from 10am a missed yesterday shows as urgent', async ({ page }) => {
+  await openTeam(page, { hour: 13 });
+  const alpha = page.locator('#yourTeam li').filter({ hasText: 'Alpha' });
+  await expect(alpha.getByLabel('No check-in yesterday')).toContainText('Ⓧ');
+});
+
+test('tapping a teammate opens their view and back returns to check-in', async ({ page }) => {
+  await openTeam(page);
+  await page.locator('#yourTeam li').filter({ hasText: 'Alpha' }).getByRole('button', { name: 'Alpha' }).click();
+  await expect(page.locator('#paxDetailName')).toHaveText('Alpha');
+  await expect(page.locator('#pdCheckinBadge')).toContainText('⚠️');
+  await page.locator('#paxDetailNextBtn').click();
+  await expect(page.locator('#paxDetailName')).toHaveText('Beta');
+  await page.locator('#headerBackBtn').click();
+  await expect(page.locator('#yourTeam')).toBeVisible();
+  await expect(page.locator('#step-dashboard')).toBeHidden();
 });
 
 test('Your Goals reopens the way it was left', async ({ page }) => {
