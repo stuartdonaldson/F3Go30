@@ -26,6 +26,8 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
+- **Your Team on check-in** — see teammates' last four check-in days, spot a missing check-in from yesterday, and open a text to teammates with registered numbers. Text icons stay visible but are disabled when no number is available. Group texting depends on the device's messaging app.
+
 ---
 
 ## v2.6.13 — Name a new PAX for an Inspire bonus; fewer false server errors (PROD, 2026-12-28)

@@ -15,9 +15,11 @@
  */
 
 var gasRequire_ = (typeof require === 'function') ? require('./GasRequire.js').gasRequire_ : globalThis.gasRequire_;
-var dashboardWebappSignupModule_ = gasRequire_('./signupWebapp.js', ['getCurrentAndNextMonths_', 'selectTargetMonth_', 'findSignupMatchByF3NameOnly_', 'findPaxDbMatch_']);
+var dashboardWebappSignupModule_ = gasRequire_('./signupWebapp.js', ['getCurrentAndNextMonths_', 'selectTargetMonth_', 'findSignupMatchByF3NameOnly_', 'findPaxDbMatch_', 'isDeletedSignupRow_']);
 var getCurrentAndNextMonths_dw_ = dashboardWebappSignupModule_.getCurrentAndNextMonths_;
 var findPaxDbMatch_dw_ = dashboardWebappSignupModule_.findPaxDbMatch_;
+var signupRowIsDeleted_dw_ = dashboardWebappSignupModule_.isDeletedSignupRow_;
+var teamResponseUtils_dw_ = gasRequire_('./response_utils.js', ['resolveResponseColumns', 'getResponseEmailValue_']);
 
 var dashboardWebappPaxCacheModule_ = gasRequire_('./PaxCache.js', ['getPaxCacheRow_', 'getPaxCacheRowsBulk_', 'setPaxCacheRow_', 'setPaxCacheRowsBulk_', 'resolvePaxRowIndex_', 'getPaxRosterIndex_', 'deletePaxRosterIndex_', 'refreshPaxCacheRowFromSheet_', 'refreshPaxCacheRowAndAdvanceHistoryForCheckin_', 'deletePaxCacheRow_', 'paxCacheNormalizeName_', 'getPaxCacheRequestStats_', 'getPaxHistoryEntry_', 'setPaxHistoryEntry_', 'paxHistoryDaysToValues_', 'anchorPaxHistoryValues_', 'getPaxHistoryEntriesBulk_', 'paxHistoryDayDiff_', 'paxHistoryEncodeValue_', 'setPaxHistoryEntriesBulk_', 'PAX_HISTORY_BACKFILL_DAYS_', 'getPaxGoalsForMonth_']);
 var getPaxCacheRow_dw_ = dashboardWebappPaxCacheModule_.getPaxCacheRow_;
@@ -122,7 +124,8 @@ var otherBonusClaimSheetIds_dw_ = dashboardWebappBonusModule_.otherBonusClaimShe
 var hasBonusPaxClaim_dw_ = dashboardWebappBonusModule_.hasBonusPaxClaim_;
 var isBonusPaxNameUnchanged_dw_ = dashboardWebappBonusModule_.isBonusPaxNameUnchanged_;
 
-var dashboardWebappCheckinSessionsModule_ = gasRequire_('./CheckinSessions.js', ['resolveCheckinSession_', 'createOrTouchCheckinSession_', 'deleteCheckinSessionsByIdentity_']);
+var dashboardWebappCheckinSessionsModule_ = gasRequire_('./CheckinSessions.js', ['resolveCheckinSession_', 'resolveLocalCheckinSession_', 'createOrTouchCheckinSession_', 'deleteCheckinSessionsByIdentity_']);
+var resolveLocalCheckinSession_dw_ = dashboardWebappCheckinSessionsModule_.resolveLocalCheckinSession_;
 var createOrTouchCheckinSession_dw_ = dashboardWebappCheckinSessionsModule_.createOrTouchCheckinSession_;
 var resolveCheckinSession_dw2_ = dashboardWebappCheckinSessionsModule_.resolveCheckinSession_;
 var deleteCheckinSessionsByIdentity_dw_ = dashboardWebappCheckinSessionsModule_.deleteCheckinSessionsByIdentity_;
@@ -407,8 +410,9 @@ function handleCheckinPost_(e) {
   var telemetryAck = logPiggybackedClientTelemetry_(payload);
   function respond_(obj) { return jsonOutput_(attachTelemetryAck_(obj, telemetryAck)); }
 
-  var spreadsheet = resolveTemplateSpreadsheet_(e, payload);
   try {
+    var spreadsheet = resolveTemplateSpreadsheet_(e, payload, payload.action === 'teamContacts');
+    if (payload.action === 'teamContacts') return respond_(handleCheckinTeamContacts_(spreadsheet, payload));
     if (payload.action === 'identify') return respond_(handleCheckinIdentify_(spreadsheet, payload));
     if (payload.action === 'checkin') return respond_(handleCheckinSubmit_(spreadsheet, payload));
     if (payload.action === 'dashboard') return respond_(handleCheckinDashboard_(spreadsheet, payload));
@@ -431,6 +435,81 @@ function handleCheckinPost_(e) {
     GasLogger.logError('handleCheckinPost_.error', err, { action: payload.action });
     return respond_({ ok: false, error: 'server_error' });
   }
+}
+
+function normalizeTeamSmsNumber_(value) {
+  var compact = String(value == null ? '' : value).trim().replace(/[\s().-]/g, '');
+  return /^(?:\+[1-9]\d{6,14}|\d{7,15})$/.test(compact) && !/^0+$/.test(compact) ? compact : '';
+}
+
+function selectCheckinTeamContacts_(roster, responses, columns, headers, session) {
+  var norm = paxCacheNormalizeName_dw_;
+  var viewer = norm(session.f3Name);
+  var email = norm(session.email);
+  if (!viewer || !email) return null;
+  var teamByName = Object.create(null);
+  roster.forEach(function(row) {
+    var name = norm(row[TRACKER_NAME_COL_]);
+    if (name) teamByName[name] = teamByName[name] === undefined ? norm(row[TRACKER_TEAM_COL_]) : '';
+  });
+  var team = teamByName[viewer];
+  if (!team) return null;
+  var active = Object.create(null);
+  responses.forEach(function(row) {
+    if (signupRowIsDeleted_dw_(row, columns)) return;
+    var name = norm(row[columns.F3_NAME]);
+    if (name && teamByName[name] === team) active[name] = active[name] === undefined ? row : null;
+  });
+  if (!active[viewer] || norm(teamResponseUtils_dw_.getResponseEmailValue_(active[viewer], columns, headers)) !== email) {
+    return null;
+  }
+  var ownPhone = normalizeTeamSmsNumber_(active[viewer][columns.PHONE]);
+  var members = Object.keys(active).filter(function(name) { return name !== viewer && active[name]; }).map(function(name) {
+    var row = active[name];
+    var phone = normalizeTeamSmsNumber_(row[columns.PHONE]);
+    var member = { name: row[columns.F3_NAME], phone: phone };
+    if (phone && phone === ownPhone) member.excludeFromGroup = true;
+    return member;
+  }).filter(function(member) { return member.phone; });
+  return { team: team, members: members };
+}
+
+function handleCheckinTeamContacts_(spreadsheet, payload) {
+  var unavailable = { ok: false, error: 'team_contacts_unavailable' };
+  var session = spreadsheet && typeof payload.token === 'string'
+    ? resolveLocalCheckinSession_dw_(spreadsheet, payload.token) : null;
+  if (!session) return unavailable;
+  var today = resolveContextDate_(spreadsheet, payload.contextDate);
+  var monthKey = _dashboardIsoDate_(today).slice(0, 7);
+  var month = resolveDashboardMonth_(today, spreadsheet);
+  if (!month || _dashboardIsoDate_(month.startDate).slice(0, 7) !== monthKey) return unavailable;
+  var trackerFile = SpreadsheetApp.openById(month.sheetId);
+  var tracker = trackerFile.getSheetByName('Tracker');
+  var responses = trackerFile.getSheetByName('Responses');
+  if (!tracker || tracker.getLastRow() < 4 || !responses) return unavailable;
+  var rows = responses.getDataRange().getValues();
+  var headers = rows.shift() || [];
+  var columns = teamResponseUtils_dw_.resolveResponseColumns(headers);
+  var roster = tracker.getRange(4, 1, tracker.getLastRow() - 3, TRACKER_TEAM_COL_ + 1).getValues();
+  var contacts = selectCheckinTeamContacts_(roster, rows, columns, headers, session);
+  return contacts ? { ok: true, monthKey: monthKey, team: contacts.team, members: contacts.members } : unavailable;
+}
+
+function checkinTeamYesterdayEligible_(responses, dateIso, names) {
+  if (!responses || !names.size) return [];
+  var rows = responses.getDataRange().getValues();
+  var headers = rows.shift() || [];
+  var stampCol = headers.findIndex(function(h) { return paxCacheNormalizeName_dw_(h) === 'timestamp'; });
+  if (stampCol < 0) return [];
+  var columns = teamResponseUtils_dw_.resolveResponseColumns(headers);
+  var eligible = new Set();
+  rows.forEach(function(row) {
+    var name = paxCacheNormalizeName_dw_(row[columns.F3_NAME]);
+    if (!names.has(name) || signupRowIsDeleted_dw_(row, columns) || !row[stampCol]) return;
+    var stamp = new Date(row[stampCol]);
+    if (!isNaN(stamp.getTime()) && _dashboardIsoDate_(stamp) <= dateIso) eligible.add(name);
+  });
+  return Array.from(eligible);
 }
 
 // F3Go30-mkpa: handleSiteFeedback_ (settings-menu "Send Feedback") lives in siteFeedback.js now —
@@ -1667,6 +1746,37 @@ function handleCheckinDashboard_(templateSpreadsheet, payload) {
     // always showing today's month-to-date totals.
     result.bonusByTypeSeries = userBonusByTypeSeries;
     result.myTeam = myTeamMembers;
+    if (payload.includeTeamDates === true && userTeam) {
+      var teamPriorDays = Object.create(null);
+      var yesterday = new Date(viewDate);
+      yesterday.setDate(yesterday.getDate() - 1);
+      var yesterdayIso = _dashboardIsoDate_(yesterday);
+      var yesterdayIndex = dayDates.indexOf(yesterdayIso);
+      var pastMonth = yesterdayIso.slice(0, 7) !== result.monthKey;
+      var blankYesterday = new Set();
+      myTeamMembers.forEach(function(member) {
+        if (member === userRow) return;
+        var name = paxCacheNormalizeName_dw_(member.name);
+        if (viewDate.getDate() <= 3) {
+          teamPriorDays[name] = getPriorMonthTailValues_(monthInfo, member.name, 4, templateSpreadsheet, null, true);
+        }
+        var blank = pastMonth
+          ? (teamPriorDays[name] || []).some(function(day) { return day[0] === yesterdayIso && day[1] === ''; })
+          : yesterdayIndex >= 0 && member.dayValues[yesterdayIndex] === '';
+        if (blank) blankYesterday.add(name);
+      });
+      if (viewDate.getDate() <= 3) result.teamPriorDays = teamPriorDays;
+      if (blankYesterday.size) {
+        try {
+          var prior = pastMonth ? getPriorMonthTailContext_(monthInfo, templateSpreadsheet) : null;
+          var yesterdayFile = pastMonth ? prior && SpreadsheetApp.openById(prior.sheetId) : identity.targetSs.get();
+          // Signup updates also write Timestamp. If the last submission is newer than
+          // yesterday, existing data can't prove yesterday's enrollment, so don't flag it.
+          result.teamYesterdayEligibility = { date: yesterdayIso, names: checkinTeamYesterdayEligible_(
+            yesterdayFile && yesterdayFile.getSheetByName('Responses'), yesterdayIso, blankYesterday) };
+        } catch (e) { /* Leave the warning off when enrollment cannot be confirmed. */ }
+      }
+    }
   }
   return result;
 }
@@ -1949,6 +2059,9 @@ if (typeof module !== 'undefined' && module.exports) {
     handleCheckinDashboard_: handleCheckinDashboard_,
     handleMonthGrid_: handleMonthGrid_,
     handlePaxGoals_: handlePaxGoals_,
+    handleCheckinTeamContacts_,
+    selectCheckinTeamContacts_,
+    checkinTeamYesterdayEligible_,
     paxHistoryScopeId_dw_: paxHistoryScopeId_dw_,
     handleBonusAdd_: handleBonusAdd_,
     handleBonusEdit_: handleBonusEdit_,

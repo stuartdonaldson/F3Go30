@@ -260,7 +260,7 @@ of this list, not a second copy of it (`I6`).
   the Apps Script editor's run-function picker.
 - **Two additions beyond the reference shape**, both to stop a judgement call living as prose:
   `ENTRY_POINT_CLASSES` maps every key to one of the six call-site classes, and
-  `ENTRY_POINT_READ_ONLY_EXEMPT` (16 entries) enumerates every route, page render and menu item
+  `ENTRY_POINT_READ_ONLY_EXEMPT` (17 entries) enumerates every route, page render and menu item
   deliberately *not* registered, with the reason it writes nothing. An exemption is a claim that a
   call-site is read-only; a claim belongs somewhere auditable (`I6`).
 - **The covered set is computed, not authored (`F3Go30-emwk.9`).** An entry point is covered

@@ -70,6 +70,9 @@ month's tracker in minutes without manual sheet or trigger configuration in the 
   F3 Name + Email (same pair as HC sign-up), prompts for today's (and, if missed, yesterday's)
   check-in, then shows streak, score, weekly bonus points, and a team-grouped PAX leaderboard
   read live from the current month's Tracker sheet
+- Show current teammates and their four most recent check-in statuses on the check-in page.
+  A signed-in team member with a matching registration can open an SMS composer for teammates
+  with registered numbers; group texting depends on the device.
 - Serve every PAX-facing flow — HC sign-up, daily check-in, dashboard, bonus entries, and the
   month calendar — from a single **static origin** (one GitHub Pages page) rather than from
   Google's servers, calling the Apps Script deployment only as a JSON API (ADR-019). A PAX
@@ -340,6 +343,9 @@ A1: F3 Name + Email match a PAX known to a prior month's sign-up (found in the h
     the anti-enumeration property (a truly-unknown pair reveals nothing more than one that's
     merely unregistered this month)
 A2: PAX taps "Dashboard" without checking in → dashboard loads without writing any check-in value
+A2a: PAX opens **Your Team** on check-in to see the current roster's last four daily statuses.
+     Tapping a teammate's text icon opens the device's messaging app without sending a message.
+     A compatible device can also open a group composer from the section header.
 A3: Target Tracker cell is a formula (unexpected sheet layout) → write is refused; check-in
     is not recorded and the client shows the error banner
 A4: An automatic navigation the flow depends on (the tokened check-in URL, or the legacy-link
