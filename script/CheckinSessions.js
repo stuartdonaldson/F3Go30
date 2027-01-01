@@ -165,9 +165,9 @@ function resolveCheckinSession_(spreadsheet, guid) {
  * (AC2): a hit is only ever trusted when it's the fully-shaped object a guid-verified write
  * produced, never a bare row pointer re-read off the sheet.
  */
-function resolveCheckinSessionUncached_(spreadsheet, guid) {
-  var index = _getCheckinSessionRosterIndex_();
-  var entry = index[guid];
+function resolveCheckinSessionUncached_(spreadsheet, guid, requireLocalRow) {
+  var index = requireLocalRow ? null : _getCheckinSessionRosterIndex_();
+  var entry = index && index[guid];
   if (entry && typeof entry === 'object' && entry.row) {
     return {
       row: entry.row,
@@ -195,12 +195,27 @@ function resolveCheckinSessionUncached_(spreadsheet, guid) {
         createdAt: allValues[i][CHECKIN_SESSION_COL_CREATED_],
         lastUsedAt: allValues[i][CHECKIN_SESSION_COL_LAST_USED_],
       };
-      index[guid] = found;
-      _setCheckinSessionRosterIndex_(index);
+      if (index) {
+        index[guid] = found;
+        _setCheckinSessionRosterIndex_(index);
+      }
       return found;
     }
   }
   return null;
+}
+
+function checkinSessionIsStale_(createdAt, lastUsedAt, now) {
+  var age = now - new Date(lastUsedAt).getTime();
+  var days = createdAt === lastUsedAt ? CHECKIN_SESSION_ABANDONED_DAYS_ : CHECKIN_SESSION_STALE_DAYS_;
+  return !isFinite(age) || age > days * 86400000;
+}
+
+/** Contact access must not trust the script-wide session index across namespaces. */
+function resolveLocalCheckinSession_(spreadsheet, guid) {
+  if (!guid) return null;
+  var session = resolveCheckinSessionUncached_(spreadsheet, guid, true);
+  return session && !checkinSessionIsStale_(session.createdAt, session.lastUsedAt, Date.now()) ? session : null;
 }
 
 /** Test-only: drops the per-execution resolve memo. Production never needs this — GAS
@@ -505,17 +520,13 @@ function _purgeStaleCheckinSessionRows_(now) {
   if (lastRow < 2) return { checked: 0, purged: 0, kept: 0 };
 
   var values = sheet.getRange(2, 1, lastRow - 1, CHECKIN_SESSIONS_HEADERS_.length).getValues();
-  var staleMs = CHECKIN_SESSION_STALE_DAYS_ * 24 * 60 * 60 * 1000;
-  var abandonedMs = CHECKIN_SESSION_ABANDONED_DAYS_ * 24 * 60 * 60 * 1000;
   var keepRows = [];
   var purged = 0;
 
   values.forEach(function(row) {
     var createdAtIso = row[CHECKIN_SESSION_COL_CREATED_];
     var lastUsedAtIso = row[CHECKIN_SESSION_COL_LAST_USED_];
-    var ageSinceUsedMs = now.getTime() - new Date(lastUsedAtIso).getTime();
-    var neverRevisited = createdAtIso === lastUsedAtIso;
-    var isStale = ageSinceUsedMs > staleMs || (neverRevisited && ageSinceUsedMs > abandonedMs);
+    var isStale = checkinSessionIsStale_(createdAtIso, lastUsedAtIso, now.getTime());
     if (isStale) {
       purged++;
     } else {
@@ -592,6 +603,7 @@ function setupCheckinSessionCleanupTrigger_() {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    resolveLocalCheckinSession_,
     CHECKIN_SESSIONS_SHEET_NAME_: CHECKIN_SESSIONS_SHEET_NAME_,
     CHECKIN_SESSIONS_HEADERS_: CHECKIN_SESSIONS_HEADERS_,
     resolveCheckinSession_: resolveCheckinSession_,

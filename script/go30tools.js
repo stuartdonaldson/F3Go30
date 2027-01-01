@@ -969,19 +969,19 @@ function _readTrackerDbRowsBySheetId_(spreadsheet) {
  * default is what stops an ANYONE_ANONYMOUS caller from ever redirecting execution to an
  * arbitrary spreadsheet id; NamespaceDB is the only allowlist consulted.
  */
-function resolveTemplateSpreadsheet_(e, payload) {
+function resolveTemplateSpreadsheet_(e, payload, strictNamespace) {
 	var boundSpreadsheet = SpreadsheetApp.getActiveSpreadsheet();
 	var ns = (e && e.parameter && e.parameter.ns) || (payload && payload.ns) || '';
 	if (!ns) return boundSpreadsheet;
 
 	var templateId = _lookupNamespaceTemplateId_(boundSpreadsheet, ns);
-	if (!templateId) return boundSpreadsheet;
+	if (!templateId) return strictNamespace ? null : boundSpreadsheet;
 
 	try {
 		return SpreadsheetApp.openById(templateId);
 	} catch (err) {
 		GasLogger.logError('resolveTemplateSpreadsheet_.openById.error', err, { ns: ns });
-		return boundSpreadsheet;
+		return strictNamespace ? null : boundSpreadsheet;
 	}
 }
 
@@ -1926,6 +1926,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		_mergeTrackerDbRowsForScan_: _mergeTrackerDbRowsForScan_,
 		_carryForwardLifecycleFields_: _carryForwardLifecycleFields_,
 		resolveTrackerDbRowForContextDate_: resolveTrackerDbRowForContextDate_,
+		resolveTrackerForContextDate: resolveTrackerForContextDate,
 		upsertPaxDbRow_: upsertPaxDbRow_,
 		refreshPaxDbForTracker_: refreshPaxDbForTracker_,
 		findMostRecentPaxRecordForName_: findMostRecentPaxRecordForName_,

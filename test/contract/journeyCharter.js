@@ -226,7 +226,17 @@ const JOURNEY_CHARTER = {
     acIds: ['transport retries-lost-response', 'transport abort-on-timeout'],
     invariants: null,
     whySeparate:
-      'The **only** network-free spec. Deliberately cannot fail because SIT is having a bad minute — that is the failure mode it defends against',
+      'Deliberately cannot fail because SIT is having a bad minute — that is the failure mode it defends against',
+    tier: TIER_NETWORK_FREE,
+    status: 'built',
+  },
+
+  'your-team': {
+    theme: 'Check-in team disclosure, four-day status and SMS controls',
+    entryPoints: [],
+    acIds: ['checkin your-team-overview'],
+    invariants: null,
+    whySeparate: 'Synthetic roster and contacts cover rollover, partial failures, and SMS link visibility without exposing live phone numbers',
     tier: TIER_NETWORK_FREE,
     status: 'built',
   },

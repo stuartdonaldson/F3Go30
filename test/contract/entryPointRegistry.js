@@ -377,6 +377,7 @@ const ENTRY_POINT_DEFERRED = {
 const ENTRY_POINT_READ_ONLY_EXEMPT = {
   'checkin.dashboard': 'handleCheckinDashboard_ — renders the dashboard payload; reads only',
   'checkin.paxGoals': 'handlePaxGoals_ — returns the PAX\'s stored goals; reads only',
+  'checkin.teamContacts': 'handleCheckinTeamContacts_ — returns current teammates\' SMS recipients for a locally verified session; reads only',
   'checkin.monthGrid': 'handleMonthGrid_ — returns a whole-month grid; reads only',
   'checkin.bonusList': 'handleBonusList_ — lists bonus entries for a month; reads only',
   'admin.listTriggers': 'enumerates project triggers; reads only',

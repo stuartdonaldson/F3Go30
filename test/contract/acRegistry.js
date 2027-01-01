@@ -225,6 +225,9 @@ const AC_REGISTRY = {
   'telemetry live-upload-and-dedupe':
     'a real browser session\'s clientTelemetry flush uploads a batch that the server logs, and an identical resend of that batch is deduped rather than logged twice (F3Go30-y8j7.1)',
 
+  'checkin your-team-overview':
+    'the check-in landing page remembers the team disclosure, shows four dated statuses for current teammates, and keeps individual and group text controls visible but inactive without eligible recipients',
+
   // ── transport: the client/server boundary ─────────────────────────────────────────────────
   'transport retries-lost-response':
     'a request whose response is lost on the googleusercontent echo hop is retried or surfaced as a transport failure — never silently rendered as an empty result (F3Go30-313u)',

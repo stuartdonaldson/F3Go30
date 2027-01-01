@@ -99,7 +99,7 @@ for a strictly-past date — a defense-in-depth check mirrored from the client's
 #### `dashboard` request → response
 
 ```
-→ { action: 'dashboard', f3Name, dateISO?, resolvedContext? }
+→ { action: 'dashboard', f3Name, dateISO?, resolvedContext?, includeTeamDates? }
 ← {
     ok: true, f3Name, team, monthLabel, monthKey, trackerUrl,
     currentDay, totalDays, dayDates, viewDayIndex, viewDate,
@@ -108,12 +108,20 @@ for a strictly-past date — a defense-in-depth check mirrored from the client's
     done, missed, absent,
     bonusByType, bonusByTypeSeries,
     myTeam: [ paxRow, ... ],                  // same-team tiles
+    teamPriorDays?: { normalizedName: [[dateISO, value], ...] },
+    teamYesterdayEligibility?: { date: dateISO, names: [normalizedName, ...] },
     paxBoard: [ { team, members: [paxRow, ...] }, ... ]  // whole-roster board, grouped by team
   }
 
   paxRow = { name, team, score, rawScore, streak, maxStreak30, scorePct, dayValues,
              daySegments, bonusByType, bonusByTypeSeries }
 ```
+
+With `includeTeamDates`, the server can include up to three dated days from the prior tracker
+for teammates early in the viewed month. No row or unavailable data means no prior days;
+a present blank cell denotes a day with no recorded check-in. The warning is shown only when
+the registration row also confirms enrollment by yesterday; after a more recent signup edit the
+original enrollment date is unknown, so the warning is withheld.
 
 `streak`/`maxStreak30` inside every `paxRow` (myTeam/paxBoard) are computed from **this month's
 Tracker row only** — no cross-month lookback. The top-level `streak`/`maxStreak30` (the viewer's
@@ -127,6 +135,19 @@ windowed prior-month tail) that the team-tile rows never receive. This is the ro
 → { action: 'paxGoals', f3Name, dateISO?, resolvedContext? }
 ← { ok: true, f3Name, goals: { who, what, how } }   // always "current", no month/date resolution
 ```
+
+#### `teamContacts` request → response
+
+```
+→ { action: 'teamContacts', token, ns?, contextDate? }
+← { ok: true, monthKey, team, members: [{ name, phone, excludeFromGroup? }, ...] }
+  or { ok: false, error: 'team_contacts_unavailable' }
+```
+
+Requires a non-stale session from the resolved spreadsheet and an email match against its
+current tracker registration. Returns usable phone numbers only for other active members
+of that team. `excludeFromGroup` marks a number shared with the viewer. The check-in page
+keeps the response in memory, not in the dashboard cache.
 
 #### `monthGrid` request → response
 

@@ -627,7 +627,7 @@ function ensurePriorMonthTailRoster_(context) {
  *   Omit and this call resolves it from the per-execution memo, which is the same object — the
  *   parameter exists so a caller can hold and inspect it, not to enable a second resolution.
  */
-function getPriorMonthTailValues_(monthInfo, f3Name, windowSize, templateSpreadsheet, priorContext) {
+function getPriorMonthTailValues_(monthInfo, f3Name, windowSize, templateSpreadsheet, priorContext, dated) {
   var t0 = Date.now();
   try {
     var context = priorContext || getPriorMonthTailContext_(monthInfo, templateSpreadsheet);
@@ -639,22 +639,18 @@ function getPriorMonthTailValues_(monthInfo, f3Name, windowSize, templateSpreads
     // that can still touch a prior month (handleCheckinSubmit_'s "yesterday" path), so a hit
     // here is never stale.
     var priorRow = getPaxCacheRow_dw_('tracker', context.sheetId, f3Name);
-    if (context.dayCols && priorRow) {
-      var cachedDayValues = context.dayCols.map(function(d) { return priorRow[d.col]; });
-      GasLogger.log('checkinWebapp.priorMonthTail.timing', { skippedOpen: true, durationMs: Date.now() - t0 });
-      return cachedDayValues.slice(-(windowSize - 1));
+    var skippedOpen = !!(context.dayCols && priorRow);
+    if (!skippedOpen) {
+      ensurePriorMonthTailRoster_(context);
+      if (!priorRow && context.rowsByNorm) priorRow = context.rowsByNorm[paxCacheNormalizeName_dw_(f3Name)] || null;
     }
-
-    // Miss: one whole-roster read for the request (not one row read per PAX), then this PAX's
-    // row out of it.
-    ensurePriorMonthTailRoster_(context);
-    if (!priorRow && context.rowsByNorm) priorRow = context.rowsByNorm[paxCacheNormalizeName_dw_(f3Name)] || null;
     if (!context.dayCols || !priorRow) return [];
 
     // The prior month is already fully over, so every one of its day columns is "reported."
-    var priorDayValues = context.dayCols.map(function(d) { return priorRow[d.col]; });
-    GasLogger.log('checkinWebapp.priorMonthTail.timing', { skippedOpen: false, durationMs: Date.now() - t0 });
-    return priorDayValues.slice(-(windowSize - 1));
+    GasLogger.log('checkinWebapp.priorMonthTail.timing', { skippedOpen: skippedOpen, durationMs: Date.now() - t0 });
+    return context.dayCols.slice(-(windowSize - 1)).map(function(d) {
+      return dated ? [_dashboardIsoDate_(d.date), priorRow[d.col]] : priorRow[d.col];
+    });
   } catch (e) {
     return [];
   }

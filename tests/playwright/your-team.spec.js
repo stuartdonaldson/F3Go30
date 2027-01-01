@@ -1,0 +1,133 @@
+const { test, expect } = require('@playwright/test');
+const { startStaticServer_ } = require('./live-check-helpers.js');
+
+let server;
+test.beforeAll(async () => { server = await startStaticServer_(); });
+test.afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
+
+async function openTeam(page, { contactsAvailable = true, boardAvailable = true, teamName = 'Crucible',
+  teammateNames = ['Alpha', 'Beta', 'Gamma', 'Newcomer'], members = [
+  { name: 'Alpha', phone: '+12025550101' }, { name: 'Beta', phone: '+12025550102' },
+] } = {}) {
+  const today = '2026-01-01';
+  const member = (name, dayValues = ['']) => ({ name, team: teamName, dayValues });
+  const board = {
+    ok: true, registered: true, f3Name: 'Viewer', team: teamName, monthKey: '2026-01',
+    dayDates: [today], myTeam: [member('Viewer'), ...teammateNames.map(name => member(name, name === 'Beta' ? [1] : ['']))],
+    teamPriorDays: {
+      alpha: [['2025-12-29', 1], ['2025-12-30', 0], ['2025-12-31', '']],
+      beta: [['2025-12-31', -1]],
+    },
+    teamYesterdayEligibility: { date: '2025-12-31', names: ['alpha'] },
+  };
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    if (url.host !== 'example.test') return route.abort();
+    const { action } = JSON.parse(route.request().postData() || '{}');
+    const replies = {
+      identify: {
+        ok: true, matched: true, f3Name: 'Viewer', email: 'viewer@example.test', team: teamName,
+        monthLabel: 'January 2026', identityToken: 'fixture-session', yesterdayAvailable: true,
+      },
+      dashboard: boardAvailable ? board : { ok: false, error: 'unavailable' },
+      teamContacts: contactsAvailable ? {
+        ok: true, team: 'Crucible', monthKey: '2026-01', members,
+      } : { ok: false, error: 'unavailable' },
+    };
+    return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: replies[action] || { ok: true } });
+  });
+  await page.goto(`${origin}/?cmd=checkin&contextDate=${today}&webapp=https://example.test/exec`);
+  await page.locator('#idF3Name').fill('Viewer');
+  await page.locator('#idEmail').fill('viewer@example.test');
+  await page.locator('#idEmail').press('Enter');
+}
+
+for (const [description, roster] of [
+  ['unassigned', { teamName: '' }],
+  ['alone on their team', { teammateNames: [] }],
+]) {
+  test(`Your Team is hidden when the viewer is ${description}`, async ({ page }) => {
+    const dashboard = page.waitForResponse(response => response.request().postDataJSON()?.action === 'dashboard');
+    await openTeam(page, roster);
+    await dashboard;
+    await expect(page.locator('#todayYesBtn')).toBeEnabled();
+    await expect(page.locator('#yourTeam')).toBeHidden();
+  });
+}
+
+test('a teammate can see four check-in days and open text links without toggling the panel', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openTeam(page);
+  const team = page.getByRole('region', { name: 'Your Team' });
+  const toggle = team.getByRole('button', { name: 'Your Team' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#checkinHeading + #yourTeam, .card-head-row + #yourTeam')).toHaveCount(1);
+  await expect(team.locator('li')).toHaveCount(4);
+  const [first, second, third] = await team.locator('li').evaluateAll(tiles => tiles.map(tile => {
+    const { x, y } = tile.getBoundingClientRect();
+    return { x, y };
+  }));
+  expect(first.y).toBe(second.y);
+  expect(first.x).toBe(third.x);
+  expect(second.x).toBeGreaterThan(first.x);
+  await expect(team.getByText('Viewer')).toHaveCount(0);
+  const alpha = team.locator('li').filter({ hasText: 'Alpha' });
+  await expect(alpha.locator('.day-mini-cell')).toHaveCount(4);
+  await expect(alpha.getByLabel('2025-12-30: Missed it')).toHaveCount(1);
+  await expect(alpha.getByLabel('No check-in yesterday')).toBeVisible();
+  await expect(alpha.getByLabel('No check-in yesterday')).toContainText('⚠️');
+  await expect(team.getByLabel('No check-in yesterday')).toHaveCount(1);
+  await expect(team.getByRole('link', { name: 'Text Alpha' })).toHaveAttribute('href', 'sms:+12025550101');
+  const unavailable = team.getByRole('link', { name: 'Text Gamma' });
+  await expect(unavailable).toBeVisible();
+  await expect(unavailable).toBeDisabled();
+  await expect(unavailable).not.toHaveAttribute('href');
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('12025550101');
+  const group = team.getByRole('link', { name: 'Text your team' });
+  await expect(group).toHaveAttribute('href', 'sms:+12025550101,+12025550102');
+  await group.evaluate(link => link.addEventListener('click', event => event.preventDefault()));
+  await group.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await toggle.click();
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(alpha).toBeHidden();
+});
+
+for (const members of [[], [{ name: 'Alpha', phone: '+12025550101' }]]) {
+  test(`team texting with ${members.length} eligible number(s)`, async ({ page }) => {
+    await openTeam(page, { members });
+    const team = page.getByRole('region', { name: 'Your Team' });
+    await expect(team.locator('li')).toHaveCount(4);
+    const group = team.getByRole('link', { name: 'Text your team' });
+    await expect(group).toBeVisible();
+    if (members.length) {
+      await expect(group).toBeEnabled();
+      await expect(group).toHaveAttribute('href', 'sms:+12025550101');
+    } else {
+      await expect(group).toBeDisabled();
+      await expect(group).not.toHaveAttribute('href');
+      await expect(team.getByRole('link', { name: 'Text Alpha' })).toBeDisabled();
+    }
+  });
+}
+
+for (const failure of ['contacts', 'board']) {
+  test(`${failure} failure does not prevent check-in`, async ({ page }) => {
+    await openTeam(page, { contactsAvailable: failure !== 'contacts', boardAvailable: failure !== 'board' });
+    const team = page.getByRole('region', { name: 'Your Team' });
+    if (failure === 'contacts') {
+      const text = team.getByRole('link', { name: 'Text Alpha' });
+      await expect(text).toBeVisible();
+      await expect(text).toBeDisabled();
+      const group = team.getByRole('link', { name: 'Text your team' });
+      await expect(group).toBeVisible();
+      await expect(group).toBeDisabled();
+    } else {
+      await expect(page.locator('#yourTeam')).toBeHidden();
+    }
+    await expect(page.locator('#todayYesBtn')).toBeEnabled();
+  });
+}

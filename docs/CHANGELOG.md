@@ -26,6 +26,8 @@ heading, `v2.6.1–v2.6.8`.)
 
 ## Unreleased
 
+- **Your Team on check-in** — if you have teammates, see their last four check-in days, spot a missing check-in from yesterday, and open a text to teammates with registered numbers. Text icons stay visible but are disabled when no number is available. Group texting depends on the device's messaging app.
+
 ---
 
 ## v2.6.14 — Check-ins respond at the tap and are resent if they fail to save (PROD, 2026-12-30)
