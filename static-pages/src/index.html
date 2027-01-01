@@ -881,7 +881,7 @@
         <h2 id="checkinHeading">Welcome back!</h2>
         <a id="notYouLink" href="#" target="_top" class="bonus-edit-btn">Not you?</a>
       </div>
-      <section id="yourTeam" aria-labelledby="yourTeamToggle">
+      <section id="yourTeam" class="hidden" aria-labelledby="yourTeamToggle">
         <div class="your-team-head">
           <button type="button" id="yourTeamToggle" class="checkin-section-label goals-toggle-label your-team-toggle" aria-expanded="true" aria-controls="yourTeamBody">
             Your Team <span class="goals-toggle-icon" aria-hidden="true">&#9650;</span>
@@ -889,7 +889,6 @@
           <a id="yourTeamText" class="your-team-text" role="link" aria-label="Text your team" aria-disabled="true" title="No team phone numbers available"></a>
         </div>
         <div id="yourTeamBody">
-          <p id="yourTeamMessage" class="muted" role="status">Loading your team...</p>
           <ul id="yourTeamList" class="your-team-list"></ul>
         </div>
       </section>
@@ -5478,17 +5477,16 @@
   }
 
   function renderYourTeam_() {
+    var section = $('yourTeam');
     var list = $('yourTeamList');
     var group = $('yourTeamText');
-    var message = $('yourTeamMessage');
     list.replaceChildren();
     setYourTeamTextLink_(group, [], 'No team phone numbers available');
     var board = state.teamBoard;
     var today = contextToday_();
     var month = monthKeyOf_(today);
     if (!board || board.monthKey !== month) {
-      message.classList.remove('hidden');
-      message.textContent = state.teamBoardFailed ? "Couldn't load your team." : 'Loading your team...';
+      section.classList.add('hidden');
       return;
     }
     var team = yourTeamKey_(board.team);
@@ -5497,8 +5495,8 @@
       var name = yourTeamKey_(member.name);
       return name && name !== viewer && yourTeamKey_(member.team) === team;
     }) : [];
-    message.classList.toggle('hidden', !!members.length);
-    message.textContent = team ? 'No teammates on this tracker yet.' : "You're not on a team for this tracker.";
+    section.classList.toggle('hidden', !members.length);
+    if (!members.length) return;
     var contacts = state.teamContacts;
     var byName = Object.create(null);
     if (contacts && contacts.date === isoDate_(today) && contacts.data.monthKey === month && yourTeamKey_(contacts.data.team) === team) {
@@ -5540,7 +5538,6 @@
   function resetYourTeam_() {
     state.teamIdentity = null;
     state.teamBoard = null;
-    state.teamBoardFailed = false;
     state.teamContactToken = '';
     state.teamContactRequestedToken = '';
     state.teamContacts = null;
@@ -6240,7 +6237,6 @@
         if (includeTeamDates && dateISO === contextTodayIso_() && issuedGen_ >= (state.teamBoardGeneration || 0)) {
           state.teamBoardGeneration = issuedGen_;
           state.teamBoard = payload;
-          state.teamBoardFailed = false;
           renderYourTeam_();
         }
         (payload.dayDates || []).forEach(function(dateIso) {
@@ -6267,11 +6263,6 @@
       })
       .catch(function(err) {
         captureDashboardRenderTelemetry_(requestIssuedTs_, null, err);
-        if (includeTeamDates && teamIdentity === state.teamIdentity && dateISO === contextTodayIso_() &&
-            issuedGen_ >= (state.teamBoardGeneration || 0)) {
-          state.teamBoardFailed = true;
-          renderYourTeam_();
-        }
         if (silent) throw err;
         var friendly = (err && err.message === 'no_tracker_for_date')
           ? new Error('No tracker exists for that date yet.')

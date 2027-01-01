@@ -5,14 +5,15 @@ let server;
 test.beforeAll(async () => { server = await startStaticServer_(); });
 test.afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
 
-async function openTeam(page, { contactsAvailable = true, boardAvailable = true, members = [
+async function openTeam(page, { contactsAvailable = true, boardAvailable = true, teamName = 'Crucible',
+  teammateNames = ['Alpha', 'Beta', 'Gamma', 'Newcomer'], members = [
   { name: 'Alpha', phone: '+12025550101' }, { name: 'Beta', phone: '+12025550102' },
 ] } = {}) {
   const today = '2026-01-01';
-  const member = (name, dayValues = ['']) => ({ name, team: 'Crucible', dayValues });
+  const member = (name, dayValues = ['']) => ({ name, team: teamName, dayValues });
   const board = {
-    ok: true, registered: true, f3Name: 'Viewer', team: 'Crucible', monthKey: '2026-01',
-    dayDates: [today], myTeam: [member('Viewer'), member('Alpha'), member('Beta', [1]), member('Gamma'), member('Newcomer')],
+    ok: true, registered: true, f3Name: 'Viewer', team: teamName, monthKey: '2026-01',
+    dayDates: [today], myTeam: [member('Viewer'), ...teammateNames.map(name => member(name, name === 'Beta' ? [1] : ['']))],
     teamPriorDays: {
       alpha: [['2025-12-29', 1], ['2025-12-30', 0], ['2025-12-31', '']],
       beta: [['2025-12-31', -1]],
@@ -27,7 +28,7 @@ async function openTeam(page, { contactsAvailable = true, boardAvailable = true,
     const { action } = JSON.parse(route.request().postData() || '{}');
     const replies = {
       identify: {
-        ok: true, matched: true, f3Name: 'Viewer', email: 'viewer@example.test', team: 'Crucible',
+        ok: true, matched: true, f3Name: 'Viewer', email: 'viewer@example.test', team: teamName,
         monthLabel: 'January 2026', identityToken: 'fixture-session', yesterdayAvailable: true,
       },
       dashboard: boardAvailable ? board : { ok: false, error: 'unavailable' },
@@ -41,6 +42,19 @@ async function openTeam(page, { contactsAvailable = true, boardAvailable = true,
   await page.locator('#idF3Name').fill('Viewer');
   await page.locator('#idEmail').fill('viewer@example.test');
   await page.locator('#idEmail').press('Enter');
+}
+
+for (const [description, roster] of [
+  ['unassigned', { teamName: '' }],
+  ['alone on their team', { teammateNames: [] }],
+]) {
+  test(`Your Team is hidden when the viewer is ${description}`, async ({ page }) => {
+    const dashboard = page.waitForResponse(response => response.request().postDataJSON()?.action === 'dashboard');
+    await openTeam(page, roster);
+    await dashboard;
+    await expect(page.locator('#todayYesBtn')).toBeEnabled();
+    await expect(page.locator('#yourTeam')).toBeHidden();
+  });
 }
 
 test('a teammate can see four check-in days and open text links without toggling the panel', async ({ page }) => {
@@ -108,11 +122,12 @@ for (const failure of ['contacts', 'board']) {
       const text = team.getByRole('link', { name: 'Text Alpha' });
       await expect(text).toBeVisible();
       await expect(text).toBeDisabled();
+      const group = team.getByRole('link', { name: 'Text your team' });
+      await expect(group).toBeVisible();
+      await expect(group).toBeDisabled();
+    } else {
+      await expect(page.locator('#yourTeam')).toBeHidden();
     }
-    else await expect(team.getByText("Couldn't load your team.")).toBeVisible();
-    const group = team.getByRole('link', { name: 'Text your team' });
-    await expect(group).toBeVisible();
-    await expect(group).toBeDisabled();
     await expect(page.locator('#todayYesBtn')).toBeEnabled();
   });
 }
