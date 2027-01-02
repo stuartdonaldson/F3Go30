@@ -5724,7 +5724,24 @@
       writeFoldOpen_(YOUR_TEAM_OPEN_KEY_, open);
     });
     $('textConsentCloseBtn').addEventListener('click', hideTextConsent_);
-    $('textConsentSend').addEventListener('click', hideTextConsent_);
+    $('textConsentSend').addEventListener('click', function() {
+      logTeamText_('others', this);
+      hideTextConsent_();
+    });
+    $('yourTeam').addEventListener('click', function(e) {
+      var link = e.target.closest('.your-team-text');
+      if (link && link.getAttribute('aria-disabled') !== 'true') {
+        logTeamText_(link.id === 'yourTeamText' ? 'team' : 'member', link);
+      }
+    });
+  }
+
+  /** Records a text tap. It only queues; the record leaves with the next ordinary request. Counts
+   * only: no teammate names or numbers. */
+  function logTeamText_(target, link) {
+    captureClientTelemetry_('teamText', target, { ctx: {
+      numbers: Number(link.dataset.numbers), withoutConsent: Number(link.dataset.withoutConsent),
+    } });
   }
 
   function hideTextConsent_() { $('textConsentModal').classList.add('hidden'); }
@@ -5738,6 +5755,8 @@
       ' Ask them to update their signup info with consent.';
     var others = recipients || [];
     var send = $('textConsentSend');
+    send.dataset.numbers = others.length;
+    send.dataset.withoutConsent = names.length;
     send.classList.toggle('hidden', !others.length);
     if (others.length) send.href = 'sms:' + others.join(',');
     else send.removeAttribute('href');
@@ -5747,6 +5766,8 @@
   /** Keeps the link tappable with no number behind it, so the tap can say why. */
   function setTextConsentLink_(link, names, recipients) {
     link.href = '#';
+    link.dataset.numbers = recipients ? recipients.length : 0;
+    link.dataset.withoutConsent = names.length;
     link.removeAttribute('aria-disabled');
     link.classList.toggle('no-consent', !(recipients && recipients.length));
     link.title = recipients && recipients.length ? link.getAttribute('aria-label') : 'Has not agreed to be texted';
@@ -5761,6 +5782,8 @@
   function setYourTeamTextLink_(link, recipients, unavailableTitle) {
     link.onclick = null;
     link.classList.remove('no-consent');
+    link.dataset.numbers = recipients.length;
+    link.dataset.withoutConsent = 0;
     if (recipients.length) {
       link.href = 'sms:' + recipients.join(',');
       link.removeAttribute('aria-disabled');

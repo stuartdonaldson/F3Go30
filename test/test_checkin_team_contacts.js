@@ -75,28 +75,36 @@ test('a valid session reads only its current team, ignoring caller-supplied iden
       return null;
     },
   };
+  const grid = [
+    responseHeaders,
+    ['Viewer', 'viewer@example.test', '2025550100', '', 'Crucible'],
+    ['Alpha', 'alpha@example.test', '2025550101', '', 'Crucible', '', '', '', '', 'Yes'],
+    ['Other', 'other@example.test', '2025550102', '', 'Elsewhere', '', '', '', '', 'Yes'],
+  ].map(row => responseHeaders.map((_, i) => row[i] || ''));
   const tracker = {
-    getSheetByName(name) {
-      if (name === 'Tracker') return {
-        getLastRow: () => 6,
-        getRange: () => ({ getValues: () => [['Viewer', 'Crucible'], ['Alpha', 'Crucible'], ['Other', 'Elsewhere']] }),
-      };
-      return sheet([
-        responseHeaders,
-        ['Viewer', 'viewer@example.test', '2025550100'],
-        ['Alpha', 'alpha@example.test', '2025550101', '', '', '', '', '', '', 'Yes'],
-        ['Other', 'other@example.test', '2025550102', '', '', '', '', '', '', 'Yes'],
-      ]);
+    getSheetByName: name => name !== 'Responses' ? null : {
+      getLastRow: () => grid.length,
+      getLastColumn: () => responseHeaders.length,
+      getRange: (row, col, rows) => ({ getValues: () => grid.slice(row - 1, row - 1 + rows).map(r => r.slice()) }),
     },
   };
+  const cached = new Map();
+  let opened = 0;
+  global.CacheService = { getScriptCache: () => ({
+    get: key => cached.get(key) || null, put: (key, value) => cached.set(key, value), remove: key => cached.delete(key),
+  }) };
   Object.assign(global, { resolveContextDate_, resolveTrackerForContextDate, formatRegistrationMonth_ });
-  global.SpreadsheetApp = { openById(id) { assert.equal(id, 'current-tracker'); return tracker; } };
+  global.SpreadsheetApp = { openById(id) { assert.equal(id, 'current-tracker'); opened++; return tracker; } };
   try {
     assert.deepEqual(handleCheckinTeamContacts_(template, {
       token: 'session', contextDate: '2026-01-03', dateISO: '2026-02-03', f3Name: 'Other', team: 'Elsewhere',
     }), {
       ok: true, monthKey: '2026-01', team: 'crucible', members: [{ name: 'Alpha', phone: '2025550101' }],
     });
+
+    assert.equal(opened, 1);
+    assert.equal(handleCheckinTeamContacts_(template, { token: 'session', contextDate: '2026-01-03' }).members.length, 1);
+    assert.equal(opened, 1, 'a warm cache opens no tracker');
 
     test('only confirmed enrollment by yesterday can produce a missing check-in warning', () => {
       const sheet = { getDataRange: () => ({ getValues: () => [
@@ -110,7 +118,7 @@ test('a valid session reads only its current team, ignoring caller-supplied iden
       assert.deepEqual(checkinTeamYesterdayEligible_(sheet, '2025-12-31', blank), ['alpha']);
     });
   } finally {
-    for (const key of ['SpreadsheetApp', 'resolveContextDate_', 'resolveTrackerForContextDate', 'formatRegistrationMonth_']) delete global[key];
+    for (const key of ['SpreadsheetApp', 'CacheService', 'resolveContextDate_', 'resolveTrackerForContextDate', 'formatRegistrationMonth_']) delete global[key];
   }
 });
 

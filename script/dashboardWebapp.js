@@ -537,6 +537,25 @@ function selectNotSignedUpContacts_(names, responses, columns, headers, team, em
   }, []);
 }
 
+/** Name and team pairs in the Tracker's column layout (Tracker column B is a lookup into
+ * Responses), one per live name and team, so the contact lookup needs no Tracker read. */
+function teamRosterFromResponses_(rows, columns) {
+  var seen = Object.create(null);
+  var roster = [];
+  rows.forEach(function(row) {
+    var name = row[columns.F3_NAME];
+    var team = row[columns.TEAM];
+    var key = JSON.stringify([paxCacheNormalizeName_dw_(name), paxCacheNormalizeName_dw_(team)]);
+    if (seen[key] || signupRowIsDeleted_dw_(row, columns)) return;
+    seen[key] = true;
+    var entry = [];
+    entry[TRACKER_NAME_COL_] = name;
+    entry[TRACKER_TEAM_COL_] = team;
+    roster.push(entry);
+  });
+  return roster;
+}
+
 function handleCheckinTeamContacts_(spreadsheet, payload) {
   var unavailable = { ok: false, error: 'team_contacts_unavailable' };
   var session = spreadsheet && typeof payload.token === 'string'
@@ -546,14 +565,12 @@ function handleCheckinTeamContacts_(spreadsheet, payload) {
   var monthKey = _dashboardIsoDate_(today).slice(0, 7);
   var month = resolveDashboardMonth_(today, spreadsheet);
   if (!month || _dashboardIsoDate_(month.startDate).slice(0, 7) !== monthKey) return unavailable;
-  var trackerFile = SpreadsheetApp.openById(month.sheetId);
-  var tracker = trackerFile.getSheetByName('Tracker');
-  var responses = trackerFile.getSheetByName('Responses');
-  if (!tracker || tracker.getLastRow() < 4 || !responses) return unavailable;
-  var rows = responses.getDataRange().getValues();
-  var headers = rows.shift() || [];
-  var columns = teamResponseUtils_dw_.resolveResponseColumns(headers);
-  var roster = tracker.getRange(4, 1, tracker.getLastRow() - 3, TRACKER_TEAM_COL_ + 1).getValues();
+  var responses = getResponsesRowsCached_(month.sheetId);
+  if (!responses) return unavailable;
+  var rows = responses.rows;
+  var headers = responses.layout.headers;
+  var columns = responses.layout.columns;
+  var roster = teamRosterFromResponses_(rows, columns);
   var contacts = selectCheckinTeamContacts_(roster, rows, columns, headers, session);
   if (!contacts) return unavailable;
   var result = { ok: true, monthKey: monthKey, team: contacts.team, members: contacts.members };

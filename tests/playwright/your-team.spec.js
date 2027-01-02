@@ -205,6 +205,10 @@ for (const members of [[], [{ name: 'Alpha', phone: '+12025550101' }]]) {
     if (members.length) await expect(others).toHaveAttribute('href', 'sms:+12025550101');
     else await expect(others).toBeHidden();
     await expect(page.locator('#yourTeam li')).toHaveCount(4);
+    const logged = await page.evaluate(() => Object.values(localStorage).flatMap(value => {
+      try { return [].concat(JSON.parse(value)).filter(record => record && record.kind === 'teamText'); } catch (e) { return []; }
+    }).map(record => [record.action, record.ctx.numbers, record.ctx.withoutConsent]));
+    expect(logged).toEqual([['member', 0, 1], ['team', members.length, 4 - members.length]]);
   });
 }
 

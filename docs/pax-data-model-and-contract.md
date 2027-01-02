@@ -154,6 +154,8 @@ of that team. A number is returned only when that person's Responses row (last m
 keeps the response in memory, not in the dashboard cache. `notSignedUp` covers last month's
 teammates (matched by F3 name) who are not on this month's Tracker, and is filled only for a
 viewer whose session email was on that team last month; the key is omitted otherwise.
+The current month's names, teams and numbers come from the cached Responses rows (6h, dropped by a
+sign-up save, team rename or hand edit); session, team and consent are checked on every request.
 
 #### `monthGrid` request → response
 
