@@ -189,7 +189,8 @@ for (const members of [[], [{ name: 'Alpha', phone: '+12025550101' }]]) {
     await expect(team.locator('li')).toHaveCount(4);
     await team.getByRole('link', { name: 'Text Beta' }).click();
     await expect(dialog).toContainText('Beta has not given consent for me to share their phone number.');
-    await expect(dialog.getByRole('link', { name: 'Try my contacts' })).toHaveAttribute('href', 'sms:Beta');
+    await expect(dialog).toContainText('Ask them to update their signup info with consent.');
+    await expect(dialog.getByRole('link')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(dialog).toBeHidden();
     await team.getByRole('link', { name: 'Text your team' }).click();

@@ -346,7 +346,7 @@ A1: F3 Name + Email match a PAX known to a prior month's sign-up (found in the h
 A2: PAX taps "Dashboard" without checking in → dashboard loads without writing any check-in value
 A2a: PAX opens **Your Team** on check-in to see the current roster's last four daily statuses.
      Tapping a teammate's text icon opens the device's messaging app without sending a message, or,
-     when the teammate has not consented to share a number, says so and offers the sender's contacts.
+     when the teammate has not consented to share a number, says so and asks the sender to have them consent.
      A compatible device can also open a group composer from the section header. Tapping a
      teammate opens their dashboard view. On days 1-4, last month's teammates who have not signed
      up are listed too; in the last 5 days, teammates signed up for next month are marked.

@@ -632,7 +632,7 @@
     <div class="announce-modal">
       <p id="textConsentMessage"></p>
       <div class="announce-modal-actions">
-        <a id="textConsentSend" class="text-consent-send"></a>
+        <a id="textConsentSend" class="text-consent-send">Text the others</a>
         <button id="textConsentCloseBtn" type="button">Close</button>
       </div>
     </div>
@@ -5723,28 +5723,23 @@
       writeFoldOpen_(YOUR_TEAM_OPEN_KEY_, open);
     });
     $('textConsentCloseBtn').addEventListener('click', hideTextConsent_);
-    $('textConsentSend').addEventListener('click', function() {
-      var name = this.dataset.copyName;
-      if (name && navigator.clipboard) navigator.clipboard.writeText(name).catch(function() {});
-      hideTextConsent_();
-    });
+    $('textConsentSend').addEventListener('click', hideTextConsent_);
   }
 
   function hideTextConsent_() { $('textConsentModal').classList.add('hidden'); }
 
-  /** Explains why `names` have no number. One name offers the sender's own contacts (the name is
-   * copied in case the messaging app cannot look it up); the team offers whoever did share. */
+  /** Explains why `names` have no number. The team link also offers whoever did share. */
   function showTextConsent_(names, recipients) {
-    var one = recipients === undefined;
-    $('textConsentMessage').textContent = names.join(', ') + (names.length === 1
+    var one = names.length === 1;
+    $('textConsentMessage').textContent = names.join(', ') + (one
       ? ' has not given consent for me to share their phone number.'
       : ' have not given consent for me to share their phone numbers.') +
-      ' Ask them to update their signup info with consent, or try sending to your contacts.';
+      ' Ask them to update their signup info with consent.';
+    var others = recipients || [];
     var send = $('textConsentSend');
-    send.dataset.copyName = one ? names[0] : '';
-    send.textContent = one ? 'Try my contacts' : 'Text the others';
-    send.classList.toggle('hidden', !one && !recipients.length);
-    send.href = 'sms:' + (one ? encodeURIComponent(names[0]) : recipients.join(','));
+    send.classList.toggle('hidden', !others.length);
+    if (others.length) send.href = 'sms:' + others.join(',');
+    else send.removeAttribute('href');
     $('textConsentModal').classList.remove('hidden');
   }
 
