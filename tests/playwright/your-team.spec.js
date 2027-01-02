@@ -85,15 +85,13 @@ test('a teammate can see four check-in days and open text links without toggling
   await expect(alpha.getByLabel('No check-in yesterday')).toContainText('⚠️');
   await expect(team.getByLabel('No check-in yesterday')).toHaveCount(1);
   await expect(team.getByRole('link', { name: 'Text Alpha' })).toHaveAttribute('href', 'sms:+12025550101');
-  const unavailable = team.getByRole('link', { name: 'Text Gamma' });
-  await expect(unavailable).toBeVisible();
-  await expect(unavailable).toBeDisabled();
-  await expect(unavailable).not.toHaveAttribute('href');
+  await expect(team.getByRole('link', { name: 'Text Gamma' })).toHaveAttribute('href', '#');
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('12025550101');
   const group = team.getByRole('link', { name: 'Text your team' });
-  await expect(group).toHaveAttribute('href', 'sms:+12025550101,+12025550102');
-  await group.evaluate(link => link.addEventListener('click', event => event.preventDefault()));
   await group.click();
+  const dialog = page.getByRole('dialog', { name: 'Texting' });
+  await expect(dialog.getByRole('link', { name: 'Text the others' })).toHaveAttribute('href', 'sms:+12025550101,+12025550102');
+  await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await toggle.click();
   await page.reload();
@@ -130,7 +128,8 @@ test('a teammate from last month who has not signed up is listed last, textable 
   await expect(gone.locator('.day-mini-cell')).toHaveCount(0);
   await expect(gone.locator('.checkin-status-badge')).toHaveCount(0);
   await expect(gone.getByRole('link', { name: 'Text Gone' })).toHaveAttribute('href', 'sms:+12025550199');
-  await expect(team.getByRole('link', { name: 'Text your team' })).toHaveAttribute('href', 'sms:+12025550101,+12025550102');
+  await team.getByRole('link', { name: 'Text your team' }).click();
+  await expect(page.getByRole('link', { name: 'Text the others' })).toHaveAttribute('href', 'sms:+12025550101,+12025550102');
 });
 
 test('the panel shows when only last month teammates remain', async ({ page }) => {
@@ -183,20 +182,22 @@ test('Your Goals reopens the way it was left', async ({ page }) => {
 });
 
 for (const members of [[], [{ name: 'Alpha', phone: '+12025550101' }]]) {
-  test(`team texting with ${members.length} eligible number(s)`, async ({ page }) => {
+  test(`team texting when ${members.length} teammate(s) share a number`, async ({ page }) => {
     await openTeam(page, { members });
     const team = page.getByRole('region', { name: 'Your Team' });
+    const dialog = page.getByRole('dialog', { name: 'Texting' });
     await expect(team.locator('li')).toHaveCount(4);
-    const group = team.getByRole('link', { name: 'Text your team' });
-    await expect(group).toBeVisible();
-    if (members.length) {
-      await expect(group).toBeEnabled();
-      await expect(group).toHaveAttribute('href', 'sms:+12025550101');
-    } else {
-      await expect(group).toBeDisabled();
-      await expect(group).not.toHaveAttribute('href');
-      await expect(team.getByRole('link', { name: 'Text Alpha' })).toBeDisabled();
-    }
+    await team.getByRole('link', { name: 'Text Beta' }).click();
+    await expect(dialog).toContainText('Beta has not given consent for me to share their phone number.');
+    await expect(dialog.getByRole('link', { name: 'Try my contacts' })).toHaveAttribute('href', 'sms:Beta');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toBeHidden();
+    await team.getByRole('link', { name: 'Text your team' }).click();
+    await expect(dialog).toContainText(members.length ? 'Beta, Gamma, Newcomer have not' : 'Alpha, Beta, Gamma, Newcomer have not');
+    const others = dialog.getByRole('link', { name: 'Text the others' });
+    if (members.length) await expect(others).toHaveAttribute('href', 'sms:+12025550101');
+    else await expect(others).toBeHidden();
+    await expect(page.locator('#yourTeam li')).toHaveCount(4);
   });
 }
 

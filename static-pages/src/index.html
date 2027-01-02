@@ -211,6 +211,7 @@
   .your-team-unsigned { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--warn-fg); }
   .your-team-strip .day-mini-bar { flex: none; margin: 0; }
   .your-team-text { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; margin-left: auto; color: var(--brand); text-decoration: none; }
+  .text-consent-send { align-self: center; margin-right: 14px; color: var(--brand); font-weight: 600; }
   .your-team-text svg { width: 17px; height: 17px; }
   .your-team-text[aria-disabled="true"] { color: var(--text-muted); opacity: .6; cursor: not-allowed; }
   /* Check-in on phones: every row of height pushes the buttons and the team below the fold. */
@@ -626,6 +627,17 @@
     </div>
   </div>
 
+  <!-- F3Go30-lhx8: shown when a teammate has not agreed to share their number. -->
+  <div id="textConsentModal" class="announce-overlay hidden" role="dialog" aria-label="Texting">
+    <div class="announce-modal">
+      <p id="textConsentMessage"></p>
+      <div class="announce-modal-actions">
+        <a id="textConsentSend" class="text-consent-send"></a>
+        <button id="textConsentCloseBtn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- F3Go30-1pqo.1: settings/tools menu, opened by tapping the PAX name in the persistent
        header (#headerName, always present outside .wrap — see the header markup below). Entries
        this stage delivers: F3Go30-1pqo.4/.5/.7/.9 + que4, plus F3Go30-1pqo.10's client-only
@@ -830,7 +842,7 @@
         <input type="tel" id="suPhoneInput" placeholder="(555) 555-5555">
         <label style="display:flex;align-items:flex-start;gap:9px;font-size:16px;line-height:1.45;cursor:pointer;margin-bottom:22px;color:var(--text-muted);">
           <input type="checkbox" id="suNagInput" style="margin-top:2px;">
-          Ok to send me reminder emails when it looks like I'm late.
+          Ok to send me reminder emails when it looks like I'm late, and to let my teammates text me. My teammates will be able to see my cell number.
         </label>
 
         <div id="suInfoError" class="error-text hidden"></div>
@@ -5710,11 +5722,47 @@
       setYourTeamOpen_(open);
       writeFoldOpen_(YOUR_TEAM_OPEN_KEY_, open);
     });
+    $('textConsentCloseBtn').addEventListener('click', hideTextConsent_);
+    $('textConsentSend').addEventListener('click', function() {
+      var name = this.dataset.copyName;
+      if (name && navigator.clipboard) navigator.clipboard.writeText(name).catch(function() {});
+      hideTextConsent_();
+    });
+  }
+
+  function hideTextConsent_() { $('textConsentModal').classList.add('hidden'); }
+
+  /** Explains why `names` have no number. One name offers the sender's own contacts (the name is
+   * copied in case the messaging app cannot look it up); the team offers whoever did share. */
+  function showTextConsent_(names, recipients) {
+    var one = recipients === undefined;
+    $('textConsentMessage').textContent = names.join(', ') + (names.length === 1
+      ? ' has not given consent for me to share their phone number.'
+      : ' have not given consent for me to share their phone numbers.') +
+      ' Ask them to update their signup info with consent, or try sending to your contacts.';
+    var send = $('textConsentSend');
+    send.dataset.copyName = one ? names[0] : '';
+    send.textContent = one ? 'Try my contacts' : 'Text the others';
+    send.classList.toggle('hidden', !one && !recipients.length);
+    send.href = 'sms:' + (one ? encodeURIComponent(names[0]) : recipients.join(','));
+    $('textConsentModal').classList.remove('hidden');
+  }
+
+  /** Keeps the link tappable with no number behind it, so the tap can say why. */
+  function setTextConsentLink_(link, names, recipients) {
+    link.href = '#';
+    link.removeAttribute('aria-disabled');
+    link.title = link.getAttribute('aria-label');
+    link.onclick = function(e) {
+      e.preventDefault();
+      showTextConsent_(names, recipients);
+    };
   }
 
   function yourTeamKey_(value) { return String(value || '').trim().toLowerCase(); }
 
   function setYourTeamTextLink_(link, recipients, unavailableTitle) {
+    link.onclick = null;
     if (recipients.length) {
       link.href = 'sms:' + recipients.join(',');
       link.removeAttribute('aria-disabled');
@@ -5756,7 +5804,7 @@
 
   /** The parts both kinds of teammate tile share: name button, `middle`, text link, and tap-to-open
    * anywhere except the text link. */
-  function yourTeamTile_(memberName, middle, contact, open) {
+  function yourTeamTile_(memberName, middle, contact, contactsLoaded, open) {
     var tile = document.createElement('li');
     tile.className = 'your-team-tile';
     var name = document.createElement('button');
@@ -5768,7 +5816,8 @@
     text.setAttribute('role', 'link');
     text.setAttribute('aria-label', 'Text ' + memberName);
     text.innerHTML = TEAM_TEXT_ICON_;
-    setYourTeamTextLink_(text, contact ? [contact.phone] : [], 'No phone number available');
+    if (contactsLoaded && !contact) setTextConsentLink_(text, [memberName]);
+    else setYourTeamTextLink_(text, contact ? [contact.phone] : [], 'No phone number available');
     tile.append(name, middle, text);
     tile.addEventListener('click', function(e) {
       if (!e.target.closest('.your-team-text')) open();
@@ -5855,6 +5904,7 @@
     var formerByName = contactsByName_(current.notSignedUp);
     var markNextMonth = today.getDate() > new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate() - NEXT_MONTH_MARK_DAYS_;
     var recipients = new Set();
+    var unshared = [];
     var todayIso = isoDate_(today);
     var dayIndex = (board.dayDates || []).length - 1;
     var missingYesterday = new Set(members.filter(function(member) {
@@ -5877,7 +5927,8 @@
         days.map(function(day) { return day.label; })));
       var contact = byName[yourTeamKey_(member.name)];
       if (contact && !contact.excludeFromGroup) recipients.add(contact.phone);
-      list.appendChild(yourTeamTile_(member.name, strip, contact, function() {
+      if (current.members && !contact) unshared.push(member.name);
+      list.appendChild(yourTeamTile_(member.name, strip, contact, !!current.members, function() {
         openPaxDetail_(members, idx, dayIndex, board.totalDays, statusOf, todayIso);
       }));
     });
@@ -5889,17 +5940,19 @@
       note.lastChild.textContent = !pending ? 'Not signed up for ' + monthName_(today)
         : pending.failed ? "Couldn't open. Tap to retry." : 'Opening…';
       // Text them one at a time; the group text is this month's team.
-      list.appendChild(yourTeamTile_(memberName, note, formerByName[yourTeamKey_(memberName)], function() {
+      list.appendChild(yourTeamTile_(memberName, note, formerByName[yourTeamKey_(memberName)], !!current.notSignedUp, function() {
         openFormerTeammate_(memberName, former);
       }));
     });
-    if (recipients.size) setYourTeamTextLink_(group, Array.from(recipients), '');
+    if (unshared.length) setTextConsentLink_(group, unshared, Array.from(recipients));
+    else if (recipients.size) setYourTeamTextLink_(group, Array.from(recipients), '');
   }
 
   function resetYourTeam_() {
     state.teamIdentity = null;
     state.teamBoard = null;
     state.formerTeammate = null;
+    hideTextConsent_();
     state.teamContactToken = '';
     state.teamContactRequestedToken = '';
     state.teamContacts = null;

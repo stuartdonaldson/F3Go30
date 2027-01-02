@@ -7,11 +7,11 @@ const { handleCheckinTeamContacts_, selectCheckinTeamContacts_, checkinTeamYeste
 const { formatRegistrationMonth_ } = require('../script/trackerSheet.js');
 const responseHeaders = ['F3 Name', 'Email Address', 'Cell Phone Number', 'Are you currently participating in Go30?', 'Team',
   'Other team name', 'WHO do you ultimately want to become?', 'WHAT is your Go30 Challenge?',
-  'HOW are you going to be successful this month?'];
+  'HOW are you going to be successful this month?', 'NAG Email?'];
 
 test('contact details come only from unique live teammate registrations, with the session email matched', () => {
-  const headers = ['F3 Name', 'Email Address', 'Cell Phone Number', 'Are you currently participating in Go30?'];
-  const columns = { F3_NAME: 0, EMAIL: 1, PHONE: 2, PARTICIPATION: 3 };
+  const headers = ['F3 Name', 'Email Address', 'Cell Phone Number', 'Are you currently participating in Go30?', 'NAG Email?'];
+  const columns = { F3_NAME: 0, EMAIL: 1, PHONE: 2, PARTICIPATION: 3, NAG_EMAIL: 4 };
   const roster = ['Viewer', 'Alpha', 'Deleted', 'NoPhone', 'Invalid', 'Duplicate', 'SharedNumber']
     .map(name => [name, 'Crucible']).concat([['Outsider', 'Other']]);
   const responses = [
@@ -24,7 +24,9 @@ test('contact details come only from unique live teammate registrations, with th
     ['Duplicate', 'second@example.test', '2025550104'],
     ['SharedNumber', 'shared@example.test', '(202) 555-0100'],
     ['Outsider', 'outside@example.test', '2025550106'],
-  ];
+  ].map(row => [row[0], row[1], row[2], row[3] || '', 'Yes']);
+  responses.push(['Declined', 'declined@example.test', '2025550107', '', 'No'], ['Unasked', 'unasked@example.test', '2025550108']);
+  roster.push(['Declined', 'Crucible'], ['Unasked', 'Crucible']);
   const select = email => selectCheckinTeamContacts_(roster, responses, columns, headers, { f3Name: ' viewer ', email });
   assert.deepEqual(select(' VIEWER@example.test '), {
     team: 'crucible', members: [
@@ -82,8 +84,8 @@ test('a valid session reads only its current team, ignoring caller-supplied iden
       return sheet([
         responseHeaders,
         ['Viewer', 'viewer@example.test', '2025550100'],
-        ['Alpha', 'alpha@example.test', '2025550101'],
-        ['Other', 'other@example.test', '2025550102'],
+        ['Alpha', 'alpha@example.test', '2025550101', '', '', '', '', '', '', 'Yes'],
+        ['Other', 'other@example.test', '2025550102', '', '', '', '', '', '', 'Yes'],
       ]);
     },
   };
@@ -99,10 +101,10 @@ test('a valid session reads only its current team, ignoring caller-supplied iden
     test('only confirmed enrollment by yesterday can produce a missing check-in warning', () => {
       const sheet = { getDataRange: () => ({ getValues: () => [
         [...responseHeaders, 'Timestamp'],
-        ['Alpha', '', '', '', '', '', '', '', '', new Date(2025, 11, 31, 23, 30)],
-        ['Newcomer', '', '', '', '', '', '', '', '', new Date(2026, 0, 1)],
-        ['Deleted', '', '', 'Deleted', '', '', '', '', '', new Date(2025, 11, 31)],
-        ['Unknown', '', '', '', '', '', '', '', '', ''],
+        ['Alpha', '', '', '', '', '', '', '', '', '', new Date(2025, 11, 31, 23, 30)],
+        ['Newcomer', '', '', '', '', '', '', '', '', '', new Date(2026, 0, 1)],
+        ['Deleted', '', '', 'Deleted', '', '', '', '', '', '', new Date(2025, 11, 31)],
+        ['Unknown', '', '', '', '', '', '', '', '', '', ''],
       ] }) };
       const blank = new Set(['alpha', 'newcomer', 'deleted', 'unknown']);
       assert.deepEqual(checkinTeamYesterdayEligible_(sheet, '2025-12-31', blank), ['alpha']);
@@ -120,7 +122,7 @@ test('last month teammates are those absent from this month by name, whatever th
 });
 
 test('numbers for unsigned teammates go only to a viewer who was on that team last month', () => {
-  const columns = { F3_NAME: 0, EMAIL: 1, PHONE: 2, TEAM: 3, PARTICIPATION: 4 };
+  const columns = { F3_NAME: 0, EMAIL: 1, PHONE: 2, TEAM: 3, PARTICIPATION: 4, NAG_EMAIL: 5 };
   const headers = ['F3 Name', 'Email Address', 'Cell Phone Number', 'Team', 'Are you currently participating in Go30?'];
   const rows = [
     ['OldViewerName', 'viewer@example.test', '2025550100', 'Crucible'],
@@ -129,18 +131,10 @@ test('numbers for unsigned teammates go only to a viewer who was on that team la
     ['Twice', 'a@example.test', '2025550103', 'Crucible'],
     ['Twice', 'b@example.test', '2025550104', 'Crucible'],
     ['Left', 'l@example.test', '2025550105', 'Other'],
-  ];
-  const names = ['Pogo-x', 'Removed', 'Twice', 'Left'];
+  ].map(row => [row[0], row[1], row[2], row[3], row[4] || '', 'yes']);
+  rows.push(['Quiet', 'q@example.test', '2025550109', 'Crucible', '', 'No']);
+  const names = ['Pogo-x', 'Removed', 'Twice', 'Left', 'Quiet'];
   const select = email => selectNotSignedUpContacts_(names, rows, columns, headers, 'crucible', email);
   assert.deepEqual(select('viewer@example.test'), [{ name: 'Pogo-x', phone: '2025550101' }]);
-  assert.deepEqual(select('newcomer@example.test'), []);
-});
-
-test('PROD hands out no numbers', () => {
-  global.APP_DEPLOY_TARGET = 'TEMPLATE';
-  try {
-    assert.deepEqual(handleCheckinTeamContacts_({}, { token: 'session' }), { ok: false, error: 'team_contacts_unavailable' });
-  } finally {
-    delete global.APP_DEPLOY_TARGET;
-  }
+  assert.equal(select('newcomer@example.test'), null);
 });

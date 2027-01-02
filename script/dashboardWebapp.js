@@ -443,6 +443,13 @@ function normalizeTeamSmsNumber_(value) {
   return /^(?:\+[1-9]\d{6,14}|\d{7,15})$/.test(compact) && !/^0+$/.test(compact) ? compact : '';
 }
 
+/** A number is shared only when that registration said yes to the sign-up consent box, stored as
+ * NAG Email; anything else returns ''. */
+function consentedTeamSmsNumber_(row, columns) {
+  var consent = String(columns.NAG_EMAIL === undefined ? '' : row[columns.NAG_EMAIL]).trim().toLowerCase();
+  return consent === 'yes' ? normalizeTeamSmsNumber_(row[columns.PHONE]) : '';
+}
+
 function selectCheckinTeamContacts_(roster, responses, columns, headers, session) {
   var norm = paxCacheNormalizeName_dw_;
   var viewer = norm(session.f3Name);
@@ -468,7 +475,7 @@ function selectCheckinTeamContacts_(roster, responses, columns, headers, session
   var ownPhone = normalizeTeamSmsNumber_(active[viewer][columns.PHONE]);
   var members = Object.keys(active).filter(function(name) { return name !== viewer && active[name]; }).map(function(name) {
     var row = active[name];
-    var phone = normalizeTeamSmsNumber_(row[columns.PHONE]);
+    var phone = consentedTeamSmsNumber_(row, columns);
     var member = { name: row[columns.F3_NAME], phone: phone };
     if (phone && phone === ownPhone) member.excludeFromGroup = true;
     return member;
@@ -509,8 +516,8 @@ function resolveTeamNotSignedUp_(monthInfo, spreadsheet, currentRows, team, date
   return { names: selectTeamNotSignedUp_(rows, currentRows, team), priorSheetId: prior.sheetId };
 }
 
-/** Numbers for the listed people, and only to a viewer whose session email was on that same team
- * last month. */
+/** Consented numbers for the listed people. Null unless the viewer's session email was on that
+ * same team last month. */
 function selectNotSignedUpContacts_(names, responses, columns, headers, team, email) {
   var norm = paxCacheNormalizeName_dw_;
   var wanted = norm(team);
@@ -520,11 +527,11 @@ function selectNotSignedUpContacts_(names, responses, columns, headers, team, em
     return norm(row[columns.TEAM]) === wanted &&
       norm(teamResponseUtils_dw_.getResponseEmailValue_(row, columns, headers)) === sessionEmail;
   });
-  if (!viewerWasThere) return [];
+  if (!viewerWasThere) return null;
   return names.reduce(function(found, name) {
     var rows = live.filter(function(row) { return norm(row[columns.F3_NAME]) === norm(name); });
     var phone = rows.length === 1 && norm(rows[0][columns.TEAM]) === wanted
-      ? normalizeTeamSmsNumber_(rows[0][columns.PHONE]) : '';
+      ? consentedTeamSmsNumber_(rows[0], columns) : '';
     if (phone) found.push({ name: name, phone: phone });
     return found;
   }, []);
@@ -532,8 +539,6 @@ function selectNotSignedUpContacts_(names, responses, columns, headers, team, em
 
 function handleCheckinTeamContacts_(spreadsheet, payload) {
   var unavailable = { ok: false, error: 'team_contacts_unavailable' };
-  // No numbers leave PROD until PAX can consent to it (item A on F3Go30-xomn).
-  if (typeof APP_DEPLOY_TARGET !== 'undefined' && APP_DEPLOY_TARGET === 'TEMPLATE') return unavailable;
   var session = spreadsheet && typeof payload.token === 'string'
     ? resolveLocalCheckinSession_dw_(spreadsheet, payload.token) : null;
   if (!session) return unavailable;
@@ -556,8 +561,9 @@ function handleCheckinTeamContacts_(spreadsheet, payload) {
     var missing = resolveTeamNotSignedUp_(month, spreadsheet, roster, contacts.team, today);
     var priorResponses = missing && missing.names.length ? getResponsesRowsCached_(missing.priorSheetId) : null;
     if (priorResponses) {
-      result.notSignedUp = selectNotSignedUpContacts_(missing.names, priorResponses.rows,
+      var former = selectNotSignedUpContacts_(missing.names, priorResponses.rows,
         priorResponses.layout.columns, priorResponses.layout.headers, contacts.team, session.email);
+      if (former) result.notSignedUp = former;
     }
   } catch (e) {
     GasLogger.log('checkinWebapp.teamNotSignedUp.error', { error: String(e && e.message || e) });

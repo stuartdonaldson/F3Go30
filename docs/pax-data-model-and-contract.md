@@ -149,11 +149,11 @@ windowed prior-month tail) that the team-tile rows never receive. This is the ro
 
 Requires a non-stale session from the resolved spreadsheet and an email match against its
 current tracker registration. Returns usable phone numbers only for other active members
-of that team. `excludeFromGroup` marks a number shared with the viewer. The check-in page
+of that team. A number is returned only when that person's Responses row (last month's for
+`notSignedUp`) has NAG Email = `Yes`. `excludeFromGroup` marks a number shared with the viewer. The check-in page
 keeps the response in memory, not in the dashboard cache. `notSignedUp` covers last month's
 teammates (matched by F3 name) who are not on this month's Tracker, and is filled only for a
-viewer whose session email was on that team last month. PROD always answers
-`team_contacts_unavailable`.
+viewer whose session email was on that team last month; the key is omitted otherwise.
 
 #### `monthGrid` request → response
 
