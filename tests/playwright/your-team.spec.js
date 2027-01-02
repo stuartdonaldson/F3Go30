@@ -187,6 +187,12 @@ for (const members of [[], [{ name: 'Alpha', phone: '+12025550101' }]]) {
     const team = page.getByRole('region', { name: 'Your Team' });
     const dialog = page.getByRole('dialog', { name: 'Texting' });
     await expect(team.locator('li')).toHaveCount(4);
+    await expect(team.getByRole('link', { name: 'Text Beta' })).toHaveClass(/no-consent/);
+    const groupIcon = team.getByRole('link', { name: 'Text your team' });
+    if (members.length) {
+      await expect(team.getByRole('link', { name: 'Text Alpha' })).not.toHaveClass(/no-consent/);
+      await expect(groupIcon).not.toHaveClass(/no-consent/);
+    } else await expect(groupIcon).toHaveClass(/no-consent/);
     await team.getByRole('link', { name: 'Text Beta' }).click();
     await expect(dialog).toContainText('Beta has not given consent for me to share their phone number.');
     await expect(dialog).toContainText('Ask them to update their signup info with consent.');
